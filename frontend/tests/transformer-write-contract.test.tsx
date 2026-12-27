@@ -35,10 +35,10 @@ describe('canonical transformer write payload', () => {
       />,
     );
 
-    const coordinates = screen.getByLabelText('Koordinat');
+    const coordinates = screen.getByLabelText('Titik Koordinat (Lat, Long)');
     await user.clear(coordinates);
     await user.type(coordinates, '3.700000, 98.700000');
-    await user.click(screen.getByRole('button', { name: 'Simpan' }));
+    await user.click(screen.getByRole('button', { name: 'Simpan Perubahan' }));
 
     await waitFor(() => expect(updateTransformer).toHaveBeenCalledTimes(1));
     expect(updateTransformer).toHaveBeenCalledWith('transformer-1', {

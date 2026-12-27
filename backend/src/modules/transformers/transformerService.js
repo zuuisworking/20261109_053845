@@ -1,4 +1,7 @@
+const fs = require('fs/promises');
+const path = require('path');
 const mongoose = require('mongoose');
+const config = require('../../config');
 const Transformer = require('./transformerModel');
 const Measurement = require('../measurements/measurementModel');
 const { serializeMeasurement } = require('../measurements/measurementService');
@@ -7,11 +10,22 @@ const { parsePointCoordinates } = require('../../shared/utils/geoParser');
 const { parseCapacityKva } = require('../../shared/utils/capacityParser');
 const { normalizeNameKey } = require('../../shared/utils/nameKey');
 const { MAX_CAPACITY_KVA, MAX_CURRENT_AMPS } = require('../../shared/constants/domainLimits');
+const {
+  ALLOWED_IMAGE_MIME_TYPES,
+  MAX_IMAGE_BYTES,
+  createImageStorage,
+} = require('../../shared/storage/imageStorage');
 const AppError = require('../../shared/errors/AppError');
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
+
+const transformerImageStorage = createImageStorage({
+  rootDirectory: config.uploadDir,
+  directoryName: 'transformers',
+  maxBytes: MAX_IMAGE_BYTES,
+});
 
 function parseBoundedInteger(value, fallback, { min, max, path }) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -326,6 +340,21 @@ function validateObjectId(id, label = 'ID') {
   }
 }
 
+function transformerImageNotFoundError() {
+  return new AppError('Foto trafo tidak ditemukan.', 404, null, 'RESOURCE_NOT_FOUND');
+}
+
+async function removeStoredTransformerImage(relativePath) {
+  if (!relativePath) return;
+
+  try {
+    await transformerImageStorage.remove(relativePath);
+  } catch (error) {
+    console.error('[TransformerImage] Failed to remove a stored image file.');
+    if (error?.code) console.error('[TransformerImage] Storage error code:', error.code);
+  }
+}
+
 function validateCanonicalLocation(location) {
   if (location === null) return null;
   const coordinates = location?.coordinates;
@@ -463,8 +492,13 @@ function serializeTransformer(transformer, extra = {}) {
       ? transformer.toObject()
       : transformer || {};
 
+  const transformerId = String(source._id);
+  const hasImage = Boolean(source.imageMetadata?.path);
+
   return {
-    id: String(source._id),
+    id: transformerId,
+    hasImage,
+    imageUrl: hasImage ? `/api/v1/transformers/${transformerId}/image` : null,
     name: source.name ?? null,
     feeder: source.feeder ?? null,
     capacity: source.capacity ?? null,
@@ -564,6 +598,7 @@ class TransformerService {
           sourceFile: 1,
           sourceRow: 1,
           sourceMetadata: 1,
+          imageMetadata: 1,
           createdAt: 1,
           updatedAt: 1,
           measurement: { $ifNull: ['$measurement', null] },
@@ -851,12 +886,106 @@ class TransformerService {
     return serializeTransformer(updated);
   }
 
+  async uploadTransformerImage(id, file) {
+    validateObjectId(id, 'ID trafo');
+    const metadata = await transformerImageStorage.store(file);
+
+    let previousTransformer;
+    try {
+      previousTransformer = await Transformer.findByIdAndUpdate(
+        id,
+        { $set: { imageMetadata: metadata } },
+        {
+          returnDocument: 'before',
+          runValidators: true,
+        },
+      );
+    } catch (error) {
+      await removeStoredTransformerImage(metadata.path);
+      throw error;
+    }
+
+    if (!previousTransformer) {
+      await removeStoredTransformerImage(metadata.path);
+      throw new AppError('Trafo tidak ditemukan.', 404);
+    }
+
+    const previousImagePath = previousTransformer.imageMetadata?.path || null;
+    if (previousImagePath && previousImagePath !== metadata.path) {
+      await removeStoredTransformerImage(previousImagePath);
+    }
+
+    const updatedTransformer = await Transformer.findById(id).lean();
+    if (!updatedTransformer) {
+      await removeStoredTransformerImage(metadata.path);
+      throw new AppError('Trafo tidak ditemukan.', 404);
+    }
+
+    return serializeTransformer(updatedTransformer);
+  }
+
+  async getTransformerImage(id) {
+    validateObjectId(id, 'ID trafo');
+    const trafo = await Transformer.findById(id).select('imageMetadata').lean();
+    if (!trafo) throw new AppError('Trafo tidak ditemukan.', 404);
+
+    const metadata = trafo.imageMetadata;
+    if (!metadata?.path) throw transformerImageNotFoundError();
+
+    const absolutePath = transformerImageStorage.resolve(metadata.path);
+    if (!absolutePath) throw transformerImageNotFoundError();
+
+    try {
+      const stats = await fs.stat(absolutePath);
+      if (!stats.isFile()) throw transformerImageNotFoundError();
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw transformerImageNotFoundError();
+    }
+
+    const mimeType = ALLOWED_IMAGE_MIME_TYPES.includes(metadata.mimeType)
+      ? metadata.mimeType
+      : 'application/octet-stream';
+
+    return {
+      absolutePath,
+      filename: path.basename(absolutePath),
+      mimeType,
+      size: metadata.size,
+    };
+  }
+
+  async deleteTransformerImage(id) {
+    validateObjectId(id, 'ID trafo');
+    const trafo = await Transformer.findById(id).select('imageMetadata').lean();
+    if (!trafo) throw new AppError('Trafo tidak ditemukan.', 404);
+    if (!trafo.imageMetadata?.path) throw transformerImageNotFoundError();
+
+    const updatedTransformer = await Transformer.findByIdAndUpdate(
+      id,
+      { $unset: { imageMetadata: 1 } },
+      { returnDocument: 'after', runValidators: true },
+    );
+    if (!updatedTransformer) throw new AppError('Trafo tidak ditemukan.', 404);
+
+    await removeStoredTransformerImage(trafo.imageMetadata.path);
+
+    return {
+      id: updatedTransformer._id.toString(),
+      deleted: true,
+    };
+  }
+
   async deleteTransformer(id) {
     validateObjectId(id, 'ID trafo');
     const trafo = await Transformer.findByIdAndDelete(id);
     if (!trafo) throw new AppError('Trafo tidak ditemukan.', 404);
 
-    await Measurement.deleteMany({ transformerId: trafo._id });
+    try {
+      await Measurement.deleteMany({ transformerId: trafo._id });
+    } finally {
+      await removeStoredTransformerImage(trafo.imageMetadata?.path);
+    }
     return { id: trafo._id.toString() };
   }
 }

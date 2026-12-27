@@ -3,12 +3,29 @@ import { Transformer } from '../../types'
 import { api } from '../../services/api'
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { ModalErrorAlert } from '../ModalErrorAlert';
+import { ModalOverlay } from '../ModalOverlay';
 
+/**
+ * Dialog `Tambah Data Trafo` / `Edit Data Trafo`.
+ *
+ * Struktur, urutan field, dan gaya dialog mengikuti ground truth
+ * `.temp/sigap/SIGAP ULP LABUHAN.html` (`#modal-tambah-trafo` dan
+ * `#modal-edit-trafo`):
+ *
+ *   1. Header : ikon + judul, tombol tutup `×`.
+ *   2. Form   : Nama / Label Trafo, Kode Penyulang, lalu dua kolom
+ *               (Titik Koordinat (Lat, Long) dan Kapasitas).
+ *   3. Footer : `Batal` dan tombol simpan.
+ *
+ * Field `Merek` dan `Pentanahan` tidak ada di ground truth, tetapi nilainya
+ * tetap dipertahankan saat proses edit agar data lama tidak hilang (merek
+ * dan pentanahan tetap dikelola pada dialog pengukuran beban).
+ */
 interface Props {
   mode: 'tambah' | 'edit'
   trafo?: Transformer | null
   onClose: () => void
-  onSaved: () => void
+  onSaved: (result?: { photoError?: string }) => void
 }
 
 const emptyForm = {
@@ -20,11 +37,20 @@ const emptyForm = {
   coordinates: '',
 }
 
+const inputClass =
+  'w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-plnBlue'
+const labelClass = 'block text-sm font-medium text-gray-700 mb-1'
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
+
 export default function ModalTambahEditTrafo({ mode, trafo, onClose, onSaved }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const [form, setForm] = useState({ ...emptyForm })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [photoFile, setPhotoFile] = useState<File | null>(null)
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null)
+  const [removeExistingPhoto, setRemoveExistingPhoto] = useState(false)
 
   useModalAccessibility(dialogRef, onClose)
 
@@ -46,18 +72,58 @@ export default function ModalTambahEditTrafo({ mode, trafo, onClose, onSaved }: 
     } else {
       setForm({ ...emptyForm })
     }
+    setPhotoFile(null)
+    setPhotoPreview(null)
+    setRemoveExistingPhoto(false)
     setError('')
   }, [mode, trafo])
+
+  useEffect(() => {
+    return () => {
+      if (photoPreview) URL.revokeObjectURL(photoPreview)
+    }
+  }, [photoPreview])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm(prev => ({ ...prev, [e.target.name]: e.target.value }))
     setError('')
   }
 
+  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null
+    setError('')
+
+    if (!file) {
+      setPhotoFile(null)
+      setPhotoPreview(null)
+      return
+    }
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      e.target.value = ''
+      setPhotoFile(null)
+      setPhotoPreview(null)
+      setError('Format foto harus JPEG, PNG, atau WebP.')
+      return
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      e.target.value = ''
+      setPhotoFile(null)
+      setPhotoPreview(null)
+      setError('Ukuran foto maksimal 5 MB.')
+      return
+    }
+
+    setPhotoFile(file)
+    setPhotoPreview(URL.createObjectURL(file))
+    setRemoveExistingPhoto(false)
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
     if (!form.name.trim()) { setError('Nama trafo wajib diisi.'); return }
+    if (!form.capacity.trim()) { setError('Kapasitas wajib diisi.'); return }
+    if (!form.coordinates.trim()) { setError('Titik koordinat wajib diisi.'); return }
 
     let location: { type: 'Point'; coordinates: [number, number] } | null = null;
     const coordinateText = form.coordinates.trim();
@@ -107,12 +173,35 @@ export default function ModalTambahEditTrafo({ mode, trafo, onClose, onSaved }: 
             ? trafo?.rawCoordinates ?? null
             : null,
       }
+
+      let savedTransformerId = trafo?.id ?? null
       if (mode === 'tambah') {
-        await api.createTransformer(payload)
+        const response = await api.createTransformer(payload)
+        savedTransformerId = response.data?.id ?? null
       } else if (trafo) {
         await api.updateTransformer(trafo.id, payload)
       }
-      onSaved()
+
+      let photoError: string | undefined
+      if (savedTransformerId && photoFile) {
+        try {
+          await api.uploadTransformerImage(savedTransformerId, photoFile)
+        } catch (photoUploadError: unknown) {
+          photoError = photoUploadError instanceof Error
+            ? photoUploadError.message
+            : 'Foto tidak dapat diunggah.'
+        }
+      } else if (savedTransformerId && removeExistingPhoto && trafo?.hasImage) {
+        try {
+          await api.deleteTransformerImage(savedTransformerId)
+        } catch (photoDeleteError: unknown) {
+          photoError = photoDeleteError instanceof Error
+            ? photoDeleteError.message
+            : 'Foto lama tidak dapat dihapus.'
+        }
+      }
+
+      onSaved({ photoError })
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Gagal menyimpan data trafo.'
       setError(msg)
@@ -121,148 +210,172 @@ export default function ModalTambahEditTrafo({ mode, trafo, onClose, onSaved }: 
     }
   }
 
-  const title = mode === 'tambah' ? 'Tambah Trafo Baru' : 'Edit Data Trafo'
+  const isEdit = mode === 'edit'
+  const title = isEdit ? 'Edit Data Trafo' : 'Tambah Data Trafo'
+  const existingPhotoUrl = isEdit && trafo?.hasImage ? trafo.imageUrl : null
 
   return (
-    <div
-      className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 fade-in"
-      onClick={onClose}
-    >
+    <ModalOverlay onBackdropClick={onClose}>
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="transformer-form-title"
         tabIndex={-1}
-        className="bg-white rounded-2xl w-full shadow-2xl"
-        style={{ maxWidth: 500 }}
+        className="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 fade-in border border-gray-100"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-gray-100">
-          <h3 id="transformer-form-title" className="font-bold text-gray-800 flex items-center gap-2">
-            <i className={`fas ${mode === 'tambah' ? 'fa-plus-circle' : 'fa-edit'} text-plnBlue`} aria-hidden="true" />
+        <div className="flex justify-between items-center mb-4 border-b pb-3">
+          <h3 id="transformer-form-title" className="text-lg font-bold text-gray-800">
+            <i
+              className={`fa-solid ${isEdit ? 'fa-pen-to-square' : 'fa-plus-circle'} text-plnBlue mr-2`}
+              aria-hidden="true"
+            ></i>
             {title}
           </h3>
           <button
             type="button"
             aria-label="Tutup form trafo"
-            className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-all cursor-pointer"
+            className="text-gray-400 hover:text-gray-600 text-xl font-bold cursor-pointer"
             onClick={onClose}
           >
-            <i className="fas fa-times" aria-hidden="true" />
+            &times;
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <ModalErrorAlert message={error} />
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1">
-              <label htmlFor="transformer-name" className="text-sm font-medium text-gray-700">Nama Trafo <span className="text-red-500">*</span></label>
-              <input
-                id="transformer-name"
-                type="text"
-                name="name"
-                className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-plnBlue/30 focus:border-plnBlue transition-all"
-                placeholder="Contoh: GI MEDAN 1"
-                maxLength={200}
-                value={form.name}
-                onChange={handleChange}
-                required
-              />
-            </div>
+          <div>
+            <label htmlFor="transformer-name" className={labelClass}>
+              Nama / Label Trafo
+            </label>
+            <input
+              id="transformer-name"
+              type="text"
+              name="name"
+              className={inputClass}
+              placeholder="Contoh: ML.255 KM.2"
+              maxLength={200}
+              value={form.name}
+              onChange={handleChange}
+              required
+            />
+          </div>
 
-            <div className="space-y-1">
-              <label htmlFor="transformer-feeder" className="text-sm font-medium text-gray-700">ID Penyulang / Feeder</label>
-              <input
-                id="transformer-feeder"
-                type="text"
-                name="feeder"
-                className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-plnBlue/30 focus:border-plnBlue transition-all"
-                placeholder="Contoh: MED-001"
-                value={form.feeder}
-                onChange={handleChange}
-              />
-            </div>
+          <div>
+            <label htmlFor="transformer-feeder" className={labelClass}>
+              Kode Penyulang
+            </label>
+            <input
+              id="transformer-feeder"
+              type="text"
+              name="feeder"
+              className={inputClass}
+              placeholder="Contoh: KM.2"
+              value={form.feeder}
+              onChange={handleChange}
+              required={isEdit}
+            />
+          </div>
 
-            <div className="space-y-1">
-              <label htmlFor="transformer-capacity" className="text-sm font-medium text-gray-700">Kapasitas (kVA)</label>
-              <input
-                id="transformer-capacity"
-                type="text"
-                name="capacity"
-                className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-plnBlue/30 focus:border-plnBlue transition-all"
-                placeholder="Contoh: 100 kVA"
-                value={form.capacity}
-                onChange={handleChange}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="transformer-brand" className="text-sm font-medium text-gray-700">Merek</label>
-              <input
-                id="transformer-brand"
-                type="text"
-                name="brand"
-                className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-plnBlue/30 focus:border-plnBlue transition-all"
-                placeholder="Contoh: Siemens"
-                value={form.brand}
-                onChange={handleChange}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="transformer-grounding" className="text-sm font-medium text-gray-700">Pentanahan</label>
-              <input
-                id="transformer-grounding"
-                type="text"
-                name="grounding"
-                className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-plnBlue/30 focus:border-plnBlue transition-all"
-                placeholder="Contoh: grounding langsung"
-                value={form.grounding}
-                onChange={handleChange}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="transformer-coordinates" className="text-sm font-medium text-gray-700">Koordinat</label>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="transformer-coordinates" className={labelClass}>
+                Titik Koordinat (Lat, Long)
+              </label>
               <input
                 id="transformer-coordinates"
                 type="text"
                 name="coordinates"
-                className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-plnBlue/30 focus:border-plnBlue transition-all"
-                placeholder="Contoh: 3.65562, 98.675804 (lat, lon)"
+                className={inputClass}
+                placeholder="3,655620, 98,675804"
                 value={form.coordinates}
                 onChange={handleChange}
+                required
               />
-              <p className="text-xs text-gray-400">Format: Latitude, Longitude</p>
+            </div>
+            <div>
+              <label htmlFor="transformer-capacity" className={labelClass}>
+                Kapasitas
+              </label>
+              <input
+                id="transformer-capacity"
+                type="text"
+                name="capacity"
+                className={inputClass}
+                placeholder="Contoh: 160 kVA"
+                value={form.capacity}
+                onChange={handleChange}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-gray-200 bg-gray-50 p-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <label htmlFor="transformer-photo" className={labelClass}>
+                  Foto Trafo (opsional)
+                </label>
+                <p className="text-xs text-gray-500">
+                  Format JPEG, PNG, atau WebP. Maksimal 5 MB.
+                </p>
+              </div>
+              <input
+                id="transformer-photo"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handlePhotoChange}
+                className="block w-full text-xs text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-plnBlue file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-plnDark sm:w-auto"
+              />
             </div>
 
-            <div className="flex gap-3 justify-end pt-2">
-              <button
-                type="button"
-                className="px-5 py-2.5 border border-gray-200 text-gray-700 rounded-xl font-medium text-sm hover:bg-gray-50 transition-all cursor-pointer"
-                onClick={onClose}
-                disabled={loading}
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2.5 bg-plnBlue hover:bg-[#008ecf] text-white rounded-xl font-semibold text-sm transition-all shadow-md active:scale-95 cursor-pointer disabled:opacity-60"
-                disabled={loading}
-              >
-                {loading
-                  ? <><i className="fas fa-spinner fa-spin mr-2" aria-hidden="true" />Menyimpan...</>
-                  : <><i className={`fas ${mode === 'tambah' ? 'fa-plus' : 'fa-save'} mr-2`} aria-hidden="true" />{mode === 'tambah' ? 'Tambah' : 'Simpan'}</>
-                }
-              </button>
-            </div>
-          </form>
-        </div>
+            {(photoPreview || existingPhotoUrl) && (
+              <div className="mt-3">
+                <img
+                  src={photoPreview || existingPhotoUrl || undefined}
+                  alt={`Pratinjau foto trafo ${form.name || '-'}`}
+                  className="h-40 w-full rounded-lg border border-gray-200 bg-white object-contain"
+                />
+              </div>
+            )}
+
+            {isEdit && trafo?.hasImage && (
+              <label className="mt-3 flex items-center gap-2 text-xs text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={removeExistingPhoto}
+                  disabled={Boolean(photoFile)}
+                  onChange={(event) => setRemoveExistingPhoto(event.target.checked)}
+                  className="rounded border-gray-300 text-red-600 focus:ring-red-500"
+                />
+                Hapus foto lama saat perubahan disimpan
+              </label>
+            )}
+          </div>
+
+          <div className="flex justify-end space-x-3 pt-4 border-t">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={loading}
+              className="px-4 py-2 text-sm text-gray-600 bg-gray-100 rounded-xl cursor-pointer disabled:opacity-60"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-5 py-2 text-sm font-bold text-white bg-plnBlue rounded-xl shadow cursor-pointer disabled:opacity-60"
+            >
+              {loading ? 'Menyimpan...' : isEdit ? 'Simpan Perubahan' : 'Simpan Data Trafo'}
+            </button>
+          </div>
+        </form>
       </div>
-    </div>
+    </ModalOverlay>
   )
 }

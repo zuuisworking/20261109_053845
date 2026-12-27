@@ -1,6 +1,10 @@
 const mongoose = require('mongoose');
 const { normalizeDisplayName, normalizeNameKey } = require('../../shared/utils/nameKey');
 const {
+  MAX_IMAGE_BYTES,
+  isSafeRelativePath,
+} = require('../../shared/storage/imageStorage');
+const {
   TRANSFORMER_NAME_MAX_LENGTH,
   TRANSFORMER_NAME_KEY_MAX_LENGTH,
   TRANSFORMER_FEEDER_MAX_LENGTH,
@@ -138,6 +142,46 @@ const transformerSchema = new mongoose.Schema(
     },
     sourceMetadata: {
       type: mongoose.Schema.Types.Mixed,
+    },
+    imageMetadata: {
+      path: {
+        type: String,
+        trim: true,
+        maxlength: 512,
+        validate: {
+          validator(value) {
+            return (
+              value === undefined ||
+              value === null ||
+              value === '' ||
+              (isSafeRelativePath(value) && value.startsWith('transformers/'))
+            );
+          },
+          message: 'Path foto trafo harus berupa path relatif yang aman.',
+        },
+      },
+      filename: {
+        type: String,
+        trim: true,
+        maxlength: 255,
+      },
+      originalName: {
+        type: String,
+        trim: true,
+        maxlength: 255,
+      },
+      mimeType: {
+        type: String,
+        enum: ['image/jpeg', 'image/png', 'image/webp'],
+      },
+      size: {
+        type: Number,
+        min: 1,
+        max: MAX_IMAGE_BYTES,
+      },
+      uploadedAt: {
+        type: Date,
+      },
     },
   },
   {

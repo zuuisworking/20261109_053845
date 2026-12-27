@@ -1,4 +1,43 @@
-import type { Analysis, Period, Transformer } from '../../types';
+import type { Analysis, MeasurementIncoming, Period, Transformer } from '../../types';
+
+/**
+ * Analisis incoming satu periode untuk dialog pengukuran beban.
+ *
+ * Formula mengikuti ground truth `hitungAnalisisIncoming()` pada
+ * `.temp/sigap/SIGAP ULP LABUHAN.html`: rata-rata arus incoming, simpangan
+ * maksimum dari rata-rata, arus nominal dari kapasitas kVA pada 400 V, dan
+ * persentase pembebanan. Nilai kosong diperlakukan sebagai 0 seperti pada
+ * ground truth; kapasitas tidak diketahui memakai 100 kVA.
+ */
+export function computeIncomingAnalysis(
+  incoming: Partial<MeasurementIncoming> | null | undefined,
+  capacityKva: number | null | undefined,
+): {
+  ir: number;
+  is: number;
+  it: number;
+  inVal: number;
+  iAvg: number;
+  nominalA: number;
+  kva: number;
+  unbalance: number;
+  loadingPercent: number;
+} {
+  const ir = Number(incoming?.r ?? 0) || 0;
+  const is = Number(incoming?.s ?? 0) || 0;
+  const it = Number(incoming?.t ?? 0) || 0;
+  const inVal = Number(incoming?.n ?? 0) || 0;
+
+  const iAvg = (ir + is + it) / 3;
+  const maxDiff = Math.max(Math.abs(ir - iAvg), Math.abs(is - iAvg), Math.abs(it - iAvg));
+  const unbalance = iAvg > 0 ? (maxDiff / iAvg) * 100 : 0;
+
+  const kva = capacityKva && capacityKva > 0 ? capacityKva : 100;
+  const nominalA = (kva * 1000) / (Math.sqrt(3) * 400);
+  const loadingPercent = nominalA > 0 ? (iAvg / nominalA) * 100 : 0;
+
+  return { ir, is, it, inVal, iAvg, nominalA, kva, unbalance, loadingPercent };
+}
 
 export function getTransformerAnalysis(
   transformer: Transformer,

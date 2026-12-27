@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { getAnalysisPresentation } from '../src/features/transformers/analysis';
+import {
+  computeIncomingAnalysis,
+  getAnalysisPresentation,
+} from '../src/features/transformers/analysis';
 
 describe('Kontrak presentasi analisis kelistrikan', () => {
   it('memisahkan status rekomendasi kritis dan status visual kritis', () => {
@@ -46,6 +49,35 @@ describe('Kontrak presentasi analisis kelistrikan', () => {
       recommendationStatus: 'critical',
       labelStatus: 'Kritis',
     });
+  });
+
+  it('menghitung analisis incoming sesuai formula ground truth pengukuran beban', () => {
+    const result = computeIncomingAnalysis({ r: 9, s: 0, t: 8, n: 6 }, 50);
+
+    expect(result.ir).toBe(9);
+    expect(result.is).toBe(0);
+    expect(result.it).toBe(8);
+    expect(result.inVal).toBe(6);
+    expect(result.iAvg).toBeCloseTo(5.6667, 3);
+    expect(result.nominalA).toBeCloseTo(72.1688, 3);
+    expect(result.loadingPercent).toBeCloseTo(7.851, 2);
+    expect(result.unbalance).toBeCloseTo(100, 5);
+  });
+
+  it('memperlakukan arus kosong sebagai nol dan kapasitas tidak diketahui sebagai 100 kVA', () => {
+    const result = computeIncomingAnalysis(null, null);
+
+    expect(result).toMatchObject({
+      ir: 0,
+      is: 0,
+      it: 0,
+      inVal: 0,
+      iAvg: 0,
+      kva: 100,
+      unbalance: 0,
+      loadingPercent: 0,
+    });
+    expect(result.nominalA).toBeCloseTo(144.3376, 3);
   });
 
   it('menjaga data yang tidak dapat dinilai tetap unknown', () => {
