@@ -134,7 +134,7 @@ class AuthController {
       const avatar = await getAvatarForUser(requestedUserId);
       const extension = path.extname(avatar.absolutePath).toLowerCase() || '.bin';
       res.type(avatar.mimeType);
-      res.set('Cache-Control', 'private, max-age=300');
+      res.set('Cache-Control', 'private, no-store');
       res.set('Content-Disposition', `inline; filename="avatar${extension}"`);
       res.sendFile(avatar.absolutePath, { dotfiles: 'deny' }, (error) => {
         if (error) {
