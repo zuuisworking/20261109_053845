@@ -470,6 +470,9 @@ jobs:
           EXPECTED_GHCR_OWNER: ${{ github.repository_owner }}
           EXPECTED_GHCR_REPOSITORY: ${{ github.repository }}
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          GOOGLE_FORM_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_FORM_APPS_SCRIPT_URL }}
+          GOOGLE_FORM_LIST_TOKEN: ${{ secrets.GOOGLE_FORM_LIST_TOKEN }}
+          GOOGLE_FORM_IMAGE_RELAY_TOKEN: ${{ secrets.GOOGLE_FORM_IMAGE_RELAY_TOKEN }}
           MONGO_ROOT_USERNAME: ${{ secrets.MONGO_ROOT_USERNAME }}
           MONGO_ROOT_PASSWORD: ${{ secrets.MONGO_ROOT_PASSWORD }}
           MONGO_APP_USERNAME: ${{ secrets.MONGO_APP_USERNAME }}
@@ -517,6 +520,37 @@ jobs:
             exit 1
           fi
           bash scripts/validate-production-release.sh
+      - name: Derive the canonical Google Form token fingerprints
+        id: google_form_tokens
+        env:
+          GOOGLE_FORM_LIST_TOKEN: ${{ secrets.GOOGLE_FORM_LIST_TOKEN }}
+          GOOGLE_FORM_IMAGE_RELAY_TOKEN: ${{ secrets.GOOGLE_FORM_IMAGE_RELAY_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Only high-entropy token digests cross the release boundary. The
+          # token values remain GitHub secrets and are never written to an
+          # output, log, or deployment-host environment file by this step.
+          canonical_list_token="$(printf '%s' "${GOOGLE_FORM_LIST_TOKEN}" | sed -e $'s/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          list_digest="$(printf '%s' "${canonical_list_token}" | sha256sum | awk '{print $1}')"
+          printf 'list_sha256=%s\n' "${list_digest}" >> "${GITHUB_OUTPUT}"
+          if [[ -n "${GOOGLE_FORM_IMAGE_RELAY_TOKEN}" ]]; then
+            canonical_relay_token="$(printf '%s' "${GOOGLE_FORM_IMAGE_RELAY_TOKEN}" | sed -e $'s/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            relay_digest="$(printf '%s' "${canonical_relay_token}" | sha256sum | awk '{print $1}')"
+            printf 'relay_sha256=%s\n' "${relay_digest}" >> "${GITHUB_OUTPUT}"
+          else
+            printf 'relay_sha256=\n' >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Verify the protected Google Apps Script deployment
+        env:
+          GOOGLE_FORM_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_FORM_APPS_SCRIPT_URL }}
+          GOOGLE_FORM_LIST_TOKEN: ${{ secrets.GOOGLE_FORM_LIST_TOKEN }}
+          GOOGLE_FORM_IMAGE_RELAY_TOKEN: ${{ secrets.GOOGLE_FORM_IMAGE_RELAY_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The check proves that the canonical GitHub secret matches the
+          # published Apps Script Script Property. It prints no guest payload,
+          # token, file id, or image bytes.
+          node scripts/verify-google-form-deployment.js
       - name: Configure SSH with a pinned host key
         env:
           SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -613,7 +647,8 @@ jobs:
             -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "set -euo pipefail;
              cd '${DEPLOY_PATH}';
-             mkdir -p mongo/init scripts/lib rollback;
+             mkdir -p mongo/init scripts/lib rollback secrets;
+             chmod 700 secrets;
              cp -f 'releases/${SOURCE_SHA}/bundle/docker-compose.prod.yml' docker-compose.prod.yml;
              cp -f 'releases/${SOURCE_SHA}/bundle/Caddyfile' Caddyfile;
              cp -f 'releases/${SOURCE_SHA}/bundle/mongo/init/01-create-users.js' mongo/init/01-create-users.js;
@@ -622,6 +657,7 @@ jobs:
              cp -f 'releases/${SOURCE_SHA}/bundle/scripts/validate-production-release.sh' scripts/validate-production-release.sh;
              cp -f 'releases/${SOURCE_SHA}/bundle/scripts/verify-host-image-set.sh' scripts/verify-host-image-set.sh;
              cp -f 'releases/${SOURCE_SHA}/bundle/scripts/prepare-release-env.sh' scripts/prepare-release-env.sh;
+             cp -f 'releases/${SOURCE_SHA}/bundle/scripts/verify-google-form-token-binding.sh' scripts/verify-google-form-token-binding.sh;
              cp -f 'releases/${SOURCE_SHA}/bundle/scripts/lib/release-common.sh' scripts/lib/release-common.sh"
       - name: Record the release environment and the rollback reference
         run: |
@@ -672,6 +708,21 @@ jobs:
               --expected '${{ steps.approved.outputs.frontend }}' \
               --expected '${{ steps.approved.outputs.mongo }}' \
               --expected '${{ steps.approved.outputs.caddy }}'"
+      - name: Verify the deployment-host Google Form token binding
+        run: |
+          set -euo pipefail
+          # The host environment must resolve to the same canonical tokens that
+          # the release validator and the protected Apps Script smoke check
+          # used. Only SHA-256 fingerprints cross the SSH command; the token
+          # values remain in the mode-600 host environment file or secret file.
+          ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -p "${DEPLOY_PORT}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "bash '${DEPLOY_PATH}/scripts/verify-google-form-token-binding.sh' \
+              --env-file '${DEPLOY_PATH}/.env' \
+              --env-file '${DEPLOY_PATH}/.release.env' \
+              --secrets-dir '${DEPLOY_PATH}/secrets' \
+              --expected-list-sha256 '${{ steps.google_form_tokens.outputs.list_sha256 }}' \
+              --expected-relay-sha256 '${{ steps.google_form_tokens.outputs.relay_sha256 }}'"
       - name: Start the release
         run: |
           set -euo pipefail
@@ -687,6 +738,8 @@ jobs:
             "set -euo pipefail;
              cd '${DEPLOY_PATH}';
              unset BACKEND_IMAGE FRONTEND_IMAGE MONGO_IMAGE CADDY_IMAGE;
+             unset GOOGLE_FORM_LIST_TOKEN GOOGLE_FORM_LIST_TOKEN_FILE;
+             unset GOOGLE_FORM_IMAGE_RELAY_TOKEN GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE;
              docker compose --env-file .env --env-file .release.env -f docker-compose.prod.yml pull;
              docker compose --env-file .env --env-file .release.env -f docker-compose.prod.yml up -d --wait --remove-orphans;
              docker compose --env-file .env --env-file .release.env -f docker-compose.prod.yml ps"

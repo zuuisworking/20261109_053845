@@ -48,6 +48,10 @@ services:
       CLIENT_URLS: ${CLIENT_URLS:-http://localhost:8080}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
       GOOGLE_FORM_APPS_SCRIPT_URL: ${GOOGLE_FORM_APPS_SCRIPT_URL:-}
+      GOOGLE_FORM_LIST_TOKEN: ${GOOGLE_FORM_LIST_TOKEN:-}
+      GOOGLE_FORM_LIST_TOKEN_FILE: ${GOOGLE_FORM_LIST_TOKEN_FILE:-}
+      GOOGLE_FORM_IMAGE_RELAY_TOKEN: ${GOOGLE_FORM_IMAGE_RELAY_TOKEN:-}
+      GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE: ${GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE:-}
       UPLOAD_DIR: /app/storage/uploads
       TRUST_PROXY: ${TRUST_PROXY:-0}
       # Export resource guards: output-byte ceiling and concurrent-export cap.
@@ -55,6 +59,8 @@ services:
       EXPORT_MAX_CONCURRENT: ${EXPORT_MAX_CONCURRENT:-2}
     volumes:
       - uploads_data:/app/storage/uploads
+      # File-backed Google Form secrets use the canonical /run/secrets paths.
+      - ./secrets:/run/secrets:ro
     depends_on:
       mongo:
         condition: service_healthy

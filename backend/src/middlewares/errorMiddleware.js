@@ -97,6 +97,9 @@ function errorMiddleware(error, req, res, _next) {
       path: req.originalUrl,
       message: error.message,
       stack: error.stack,
+      ...(error?.cause?.code && { causeCode: error.cause.code }),
+      ...(error?.cause?.message && { causeMessage: error.cause.message }),
+      ...(error?.cause?.stack && { causeStack: error.cause.stack }),
     });
   }
 

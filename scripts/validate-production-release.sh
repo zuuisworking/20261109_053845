@@ -27,11 +27,18 @@
 # Usage:
 #   scripts/validate-production-release.sh              # full validation
 #   scripts/validate-production-release.sh --bundle-only
+#   scripts/validate-production-release.sh --secrets-dir <directory>
 #
 # Environment:
 #   PUBLIC_APP_URL, PUBLIC_HOST, CLIENT_URLS, ACME_EMAIL
 #   BACKEND_IMAGE, FRONTEND_IMAGE, MONGO_IMAGE, CADDY_IMAGE
 #   SESSION_SECRET
+#   GOOGLE_FORM_LIST_TOKEN (or GOOGLE_FORM_LIST_TOKEN_FILE)
+#   GOOGLE_FORM_IMAGE_RELAY_TOKEN (or GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE; optional)
+#
+# A file-backed Google Form token must use the canonical container path
+# /run/secrets/<file-name>. --secrets-dir selects the host directory that
+# contains that file when the validator does not run inside the container.
 #   MONGO_DATABASE, MONGO_RESTORE_DATABASE
 #   MONGO_ROOT_USERNAME, MONGO_ROOT_PASSWORD
 #   MONGO_APP_USERNAME, MONGO_APP_PASSWORD
@@ -57,18 +64,27 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/release-common.sh"
 
 MODE="full"
-case "${1:-}" in
-  --bundle-only) MODE="bundle-only" ;;
-  "") ;;
-  -h | --help)
-    sed -n '2,40p' "${BASH_SOURCE[0]}"
-    exit 0
-    ;;
-  *)
-    log_error "Unknown argument: $1"
-    exit 2
-    ;;
-esac
+SECRETS_DIR="/run/secrets"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --bundle-only)
+      MODE="bundle-only"
+      shift
+      ;;
+    --secrets-dir)
+      SECRETS_DIR="${2:?--secrets-dir requires a directory}"
+      shift 2
+      ;;
+    -h | --help)
+      sed -n '2,40p' "${BASH_SOURCE[0]}"
+      exit 0
+      ;;
+    *)
+      log_error "Unknown argument: $1"
+      exit 2
+      ;;
+  esac
+done
 
 REPOSITORY_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 COMPOSE_FILE="${COMPOSE_FILE:-deploy/docker-compose.prod.yml}"
@@ -94,6 +110,47 @@ require_value() {
     return 1
   fi
   return 0
+}
+
+# Resolves an inline secret or its file-backed variant without echoing the
+# value. The resolved value is stored in <NAME>_VALUE for validation only; the
+# original inline/file variables are what Compose passes to the container.
+resolve_secret_value() {
+  local name="$1"
+  local file_name="${name}_FILE"
+  local inline_value="${!name:-}"
+  local file_value="${!file_name:-}"
+  local resolved=""
+  local target="${name}_VALUE"
+  local file_name_part=""
+  local host_file=""
+
+  if [[ -n "${inline_value}" && -n "${file_value}" ]]; then
+    fail "${name} and ${file_name} cannot both be configured."
+    printf -v "${target}" '%s' ''
+    return 1
+  fi
+
+  if [[ -n "${file_value}" ]]; then
+    if [[ ! "${file_value}" =~ ^/run/secrets/([A-Za-z0-9][A-Za-z0-9._-]*)$ ]]; then
+      fail "${file_name} must use the canonical /run/secrets/<file-name> path."
+      printf -v "${target}" '%s' ''
+      return 1
+    fi
+    file_name_part="${BASH_REMATCH[1]}"
+    host_file="${SECRETS_DIR%/}/${file_name_part}"
+    if [[ ! -f "${host_file}" || -L "${host_file}" || ! -r "${host_file}" ]]; then
+      fail "${file_name} does not resolve to a readable regular file in ${SECRETS_DIR}."
+      printf -v "${target}" '%s' ''
+      return 1
+    fi
+    resolved="$(cat "${host_file}")"
+    resolved="$(printf '%s' "${resolved}" | sed -e $'s/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  else
+    resolved="${inline_value}"
+  fi
+
+  printf -v "${target}" '%s' "${resolved}"
 }
 
 # ---------------------------------------------------------------------------
@@ -124,6 +181,13 @@ REQUIRED_VALUES=(
 for name in "${REQUIRED_VALUES[@]}"; do
   require_value "${name}" || true
 done
+
+# The guest-list secret may be supplied inline or through a file. Exactly one
+# source is accepted, and at least one source is required for production.
+resolve_secret_value GOOGLE_FORM_LIST_TOKEN || true
+if [[ -z "${GOOGLE_FORM_LIST_TOKEN_VALUE:-}" ]]; then
+  fail "GOOGLE_FORM_LIST_TOKEN or GOOGLE_FORM_LIST_TOKEN_FILE is required."
+fi
 
 if [[ "${FAILURES}" -gt 0 ]]; then
   die "Production release validation failed: ${FAILURES} required value(s) are missing."
@@ -188,7 +252,12 @@ PLACEHOLDER_PATTERN='(replace[-_ ]?with|change[-_ ]?me|placeholder|example|your[
 
 check_secret() {
   local name="$1"
-  local value="${!name}"
+  check_secret_value "${name}" "${!name}"
+}
+
+check_secret_value() {
+  local name="$1"
+  local value="$2"
   if [[ "${#value}" -lt 32 ]]; then
     fail "${name} must be at least 32 characters long."
   fi
@@ -206,6 +275,17 @@ for secret_name in SESSION_SECRET MONGO_ROOT_PASSWORD MONGO_APP_PASSWORD \
   MONGO_BACKUP_PASSWORD MONGO_RESTORE_PASSWORD; do
   check_secret "${secret_name}"
 done
+check_secret_value GOOGLE_FORM_LIST_TOKEN "${GOOGLE_FORM_LIST_TOKEN_VALUE:-}"
+
+# The guest-photo relay is optional, but a configured value must be a real
+# secret of the same minimum strength as the mandatory list token.
+resolve_secret_value GOOGLE_FORM_IMAGE_RELAY_TOKEN || true
+if [[ -n "${GOOGLE_FORM_IMAGE_RELAY_TOKEN_VALUE:-}" ]]; then
+  check_secret_value GOOGLE_FORM_IMAGE_RELAY_TOKEN "${GOOGLE_FORM_IMAGE_RELAY_TOKEN_VALUE}"
+  if [[ "${GOOGLE_FORM_IMAGE_RELAY_TOKEN_VALUE}" == "${GOOGLE_FORM_LIST_TOKEN_VALUE}" ]]; then
+    fail "GOOGLE_FORM_IMAGE_RELAY_TOKEN must differ from GOOGLE_FORM_LIST_TOKEN."
+  fi
+fi
 
 # ---------------------------------------------------------------------------
 # Public URL, public host, and the credentialed origin allowlist
@@ -297,6 +377,8 @@ BUNDLE_FILES=(
   scripts/backup-mongodb.sh
   scripts/restore-mongodb.sh
   scripts/verify-host-image-set.sh
+  scripts/verify-google-form-token-binding.sh
+  scripts/verify-google-form-deployment.js
   scripts/prepare-release-env.sh
   scripts/lib/release-common.sh
 )
@@ -316,6 +398,8 @@ else
     scripts/backup-mongodb.sh
     scripts/restore-mongodb.sh
     scripts/verify-host-image-set.sh
+    scripts/verify-google-form-token-binding.sh
+    scripts/verify-google-form-deployment.js
     scripts/prepare-release-env.sh
     scripts/lib/release-common.sh
   )
@@ -400,6 +484,11 @@ else
   export MONGO_BACKUP_USERNAME MONGO_BACKUP_PASSWORD
   export MONGO_RESTORE_USERNAME MONGO_RESTORE_PASSWORD
   export COMPOSE_MONGODB_URI SESSION_SECRET
+  export GOOGLE_FORM_APPS_SCRIPT_URL="${GOOGLE_FORM_APPS_SCRIPT_URL:-}"
+  export GOOGLE_FORM_LIST_TOKEN="${GOOGLE_FORM_LIST_TOKEN:-}"
+  export GOOGLE_FORM_LIST_TOKEN_FILE="${GOOGLE_FORM_LIST_TOKEN_FILE:-}"
+  export GOOGLE_FORM_IMAGE_RELAY_TOKEN="${GOOGLE_FORM_IMAGE_RELAY_TOKEN:-}"
+  export GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE="${GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE:-}"
   if ! docker compose -f "${COMPOSE_FILE}" config --quiet; then
     fail "docker compose config failed for ${COMPOSE_FILE}."
   fi

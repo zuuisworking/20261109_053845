@@ -14,6 +14,8 @@
 #   scripts/backup-mongodb.sh            database backup
 #   scripts/restore-mongodb.sh           database restore
 #   scripts/verify-host-image-set.sh     effective host image set check
+#   scripts/verify-google-form-token-binding.sh host Google Form token binding
+#   scripts/verify-google-form-deployment.js protected Apps Script smoke check
 #   scripts/prepare-release-env.sh       release environment and rollback reference
 #   scripts/lib/release-common.sh       shared shell helpers
 #   release-manifest.schema.json         manifest format definition
@@ -89,6 +91,8 @@ copy_file "scripts/validate-release-manifest.js" "scripts/validate-release-manif
 copy_file "scripts/backup-mongodb.sh" "scripts/backup-mongodb.sh"
 copy_file "scripts/restore-mongodb.sh" "scripts/restore-mongodb.sh"
 copy_file "scripts/verify-host-image-set.sh" "scripts/verify-host-image-set.sh"
+copy_file "scripts/verify-google-form-token-binding.sh" "scripts/verify-google-form-token-binding.sh"
+copy_file "scripts/verify-google-form-deployment.js" "scripts/verify-google-form-deployment.js"
 copy_file "scripts/prepare-release-env.sh" "scripts/prepare-release-env.sh"
 copy_file "scripts/lib/release-common.sh" "scripts/lib/release-common.sh"
 copy_file "security/vulnerability-exceptions.json" "security/vulnerability-exceptions.json"
@@ -100,6 +104,8 @@ chmod 0755 \
   "${BUNDLE_DIR}/scripts/backup-mongodb.sh" \
   "${BUNDLE_DIR}/scripts/restore-mongodb.sh" \
   "${BUNDLE_DIR}/scripts/verify-host-image-set.sh" \
+  "${BUNDLE_DIR}/scripts/verify-google-form-token-binding.sh" \
+  "${BUNDLE_DIR}/scripts/verify-google-form-deployment.js" \
   "${BUNDLE_DIR}/scripts/prepare-release-env.sh"
 
 {

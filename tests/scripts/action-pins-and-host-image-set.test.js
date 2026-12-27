@@ -111,6 +111,9 @@ describeIfBash('host image set verification', () => {
       CLIENT_URLS: 'https://app.example.test',
       ACME_EMAIL: 'ops@example.test',
       SESSION_SECRET: 'session-secret-0123456789-abcdefghijklmnopqrstuvwxyz',
+      GOOGLE_FORM_LIST_TOKEN: 'google-form-list-token-0123456789-abcdefghijklmnop',
+      GOOGLE_FORM_IMAGE_RELAY_TOKEN:
+        'google-form-relay-token-0123456789-abcdefghijklmnop',
       MONGO_DATABASE: 'sigap_ulp_labuhan',
       MONGO_RESTORE_DATABASE: 'sigap_ulp_labuhan_restore',
       MONGO_ROOT_USERNAME: 'sigap_root',
@@ -156,6 +159,8 @@ describeIfBash('host image set verification', () => {
         'CLIENT_URLS=https://app.example.test',
         'ACME_EMAIL=ops@example.test',
         'SESSION_SECRET=session-secret-0123456789-abcdefghijklmnopqrstuvwxyz',
+        'GOOGLE_FORM_LIST_TOKEN=google-form-list-token-0123456789-abcdefghijklmnop',
+        'GOOGLE_FORM_IMAGE_RELAY_TOKEN=google-form-relay-token-0123456789-abcdefghijklmnop',
         'MONGO_DATABASE=sigap_ulp_labuhan',
         'MONGO_RESTORE_DATABASE=sigap_ulp_labuhan_restore',
         'MONGO_ROOT_USERNAME=sigap_root',

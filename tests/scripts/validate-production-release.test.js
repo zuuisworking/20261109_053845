@@ -15,6 +15,11 @@ const DIGEST_B = 'b'.repeat(64);
 const DIGEST_C = 'c'.repeat(64);
 const DIGEST_D = 'd'.repeat(64);
 
+function toBashPath(value) {
+  if (process.platform !== 'win32') return value;
+  return `/${value[0].toLowerCase()}${value.slice(2).replace(/\\/g, '/')}`;
+}
+
 const BASE_ENV = {
   PUBLIC_APP_URL: 'https://app.example.test',
   PUBLIC_HOST: 'app.example.test',
@@ -25,6 +30,9 @@ const BASE_ENV = {
   MONGO_IMAGE: `docker.io/library/mongo@sha256:${DIGEST_C}`,
   CADDY_IMAGE: `docker.io/library/caddy@sha256:${DIGEST_D}`,
   SESSION_SECRET: 'session-secret-0123456789-abcdefghijklmnop',
+  GOOGLE_FORM_LIST_TOKEN: 'google-form-list-token-0123456789-abcdefghijklmnop',
+  GOOGLE_FORM_IMAGE_RELAY_TOKEN:
+    'google-form-relay-token-0123456789-abcdefghijklmnop',
   MONGO_ROOT_USERNAME: 'sigap_root',
   MONGO_ROOT_PASSWORD: 'root-password-0123456789-abcdefghijk',
   MONGO_APP_USERNAME: 'sigap_app',
@@ -237,6 +245,165 @@ describeIfBash('production release validator', () => {
 
     expect(result.status).not.toBe(0);
     expect(result.output).toMatch(/SESSION_SECRET still contains a placeholder/);
+  });
+
+  it('accepts a file-backed Google Form list token', () => {
+    const release = buildApprovedRelease();
+    const directory = makeTempDir('sigap-release-secret-');
+    fs.writeFileSync(
+      path.join(directory, 'google-form-list-token'),
+      `${BASE_ENV.GOOGLE_FORM_LIST_TOKEN}\n`,
+      { mode: 0o600 },
+    );
+    const environment = { ...BASE_ENV };
+    environment.GOOGLE_FORM_LIST_TOKEN = '';
+    environment.GOOGLE_FORM_LIST_TOKEN_FILE =
+      '/run/secrets/google-form-list-token';
+    environment.RELEASE_DIR = release.bundleDirectory;
+    environment.RELEASE_MANIFEST = release.manifestPath;
+    environment.BUNDLE_ARCHIVE = release.bundleArchive;
+
+    const result = runScript(
+      'scripts/validate-production-release.sh',
+      ['--secrets-dir', toBashPath(directory)],
+      environment,
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.output).toMatch(/passed the preflight/i);
+    expect(result.output).not.toMatch(/GOOGLE_FORM_LIST_TOKEN_FILE/);
+  });
+
+  it('accepts file-backed Google Form list and photo-relay tokens', () => {
+    const release = buildApprovedRelease();
+    const directory = makeTempDir('sigap-release-secret-');
+    fs.writeFileSync(
+      path.join(directory, 'google-form-list-token'),
+      `${BASE_ENV.GOOGLE_FORM_LIST_TOKEN}\n`,
+      { mode: 0o600 },
+    );
+    fs.writeFileSync(
+      path.join(directory, 'google-form-image-relay-token'),
+      `${BASE_ENV.GOOGLE_FORM_IMAGE_RELAY_TOKEN}\n`,
+      { mode: 0o600 },
+    );
+    const environment = { ...BASE_ENV };
+    environment.GOOGLE_FORM_LIST_TOKEN = '';
+    environment.GOOGLE_FORM_LIST_TOKEN_FILE =
+      '/run/secrets/google-form-list-token';
+    environment.GOOGLE_FORM_IMAGE_RELAY_TOKEN = '';
+    environment.GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE =
+      '/run/secrets/google-form-image-relay-token';
+    environment.RELEASE_DIR = release.bundleDirectory;
+    environment.RELEASE_MANIFEST = release.manifestPath;
+    environment.BUNDLE_ARCHIVE = release.bundleArchive;
+
+    const result = runScript(
+      'scripts/validate-production-release.sh',
+      ['--secrets-dir', toBashPath(directory)],
+      environment,
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.output).toMatch(/passed the preflight/i);
+  });
+
+  it('rejects a Google Form list-token file path outside /run/secrets', () => {
+    const directory = makeTempDir('sigap-release-secret-');
+    fs.writeFileSync(
+      path.join(directory, 'google-form-list-token'),
+      `${BASE_ENV.GOOGLE_FORM_LIST_TOKEN}\n`,
+      { mode: 0o600 },
+    );
+    const environment = { ...BASE_ENV };
+    environment.GOOGLE_FORM_LIST_TOKEN = '';
+    environment.GOOGLE_FORM_LIST_TOKEN_FILE = toBashPath(
+      path.join(directory, 'google-form-list-token'),
+    );
+
+    const result = runScript(
+      'scripts/validate-production-release.sh',
+      ['--secrets-dir', toBashPath(directory)],
+      environment,
+    );
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toMatch(
+      /GOOGLE_FORM_LIST_TOKEN_FILE must use the canonical \/run\/secrets\/<file-name> path/,
+    );
+  });
+
+  it('rejects a file-backed Google Form list token when the secret file is missing', () => {
+    const directory = makeTempDir('sigap-release-secret-');
+    const environment = { ...BASE_ENV };
+    environment.GOOGLE_FORM_LIST_TOKEN = '';
+    environment.GOOGLE_FORM_LIST_TOKEN_FILE =
+      '/run/secrets/google-form-list-token';
+
+    const result = runScript(
+      'scripts/validate-production-release.sh',
+      ['--secrets-dir', toBashPath(directory)],
+      environment,
+    );
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toMatch(
+      /does not resolve to a readable regular file/,
+    );
+  });
+
+  it('rejects simultaneous inline and file-backed Google Form list tokens', () => {
+    const directory = makeTempDir('sigap-release-secret-');
+    const secretFile = path.join(directory, 'google-form-list-token');
+    fs.writeFileSync(secretFile, `${BASE_ENV.GOOGLE_FORM_LIST_TOKEN}\n`, {
+      mode: 0o600,
+    });
+
+    const result = runScript('scripts/validate-production-release.sh', [], {
+      ...BASE_ENV,
+      GOOGLE_FORM_LIST_TOKEN_FILE: secretFile,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toMatch(
+      /GOOGLE_FORM_LIST_TOKEN and GOOGLE_FORM_LIST_TOKEN_FILE cannot both be configured/
+    );
+  });
+
+  it('rejects a weak Google Form list token', () => {
+    const result = runScript('scripts/validate-production-release.sh', [], {
+      ...BASE_ENV,
+      GOOGLE_FORM_LIST_TOKEN: 'too-short',
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toMatch(
+      /GOOGLE_FORM_LIST_TOKEN must be at least 32 characters/
+    );
+  });
+
+  it('rejects a weak Google Form photo-relay token', () => {
+    const result = runScript('scripts/validate-production-release.sh', [], {
+      ...BASE_ENV,
+      GOOGLE_FORM_IMAGE_RELAY_TOKEN: 'too-short',
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toMatch(
+      /GOOGLE_FORM_IMAGE_RELAY_TOKEN must be at least 32 characters/
+    );
+  });
+
+  it('rejects reuse of the Google Form list token for the photo relay', () => {
+    const result = runScript('scripts/validate-production-release.sh', [], {
+      ...BASE_ENV,
+      GOOGLE_FORM_IMAGE_RELAY_TOKEN: BASE_ENV.GOOGLE_FORM_LIST_TOKEN,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toMatch(
+      /GOOGLE_FORM_IMAGE_RELAY_TOKEN must differ from GOOGLE_FORM_LIST_TOKEN/
+    );
   });
 
   it('does not require a CSRF secret, because the runtime does not read one', () => {

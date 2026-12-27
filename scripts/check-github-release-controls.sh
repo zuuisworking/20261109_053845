@@ -43,6 +43,10 @@ PROTECTED_BRANCH="${RELEASE_PROTECTED_BRANCH:-main}"
 REQUIRED_VARIABLES=(
   PUBLIC_APP_URL
   PUBLIC_HOST
+  CLIENT_URLS
+  ACME_EMAIL
+  MONGO_IMAGE
+  CADDY_IMAGE
 )
 
 REQUIRED_SECRETS=(
@@ -54,6 +58,26 @@ REQUIRED_SECRETS=(
   VPS_DEPLOY_PATH
   VPS_GHCR_USERNAME
   VPS_GHCR_TOKEN
+  SESSION_SECRET
+  MONGO_ROOT_USERNAME
+  MONGO_ROOT_PASSWORD
+  MONGO_APP_USERNAME
+  MONGO_APP_PASSWORD
+  MONGO_BACKUP_USERNAME
+  MONGO_BACKUP_PASSWORD
+  MONGO_RESTORE_USERNAME
+  MONGO_RESTORE_PASSWORD
+  COMPOSE_MONGODB_URI
+  RELEASE_MANIFEST_SIGNING_KEY_B64
+  RELEASE_MANIFEST_PUBLIC_KEY_B64
+  GOOGLE_FORM_APPS_SCRIPT_URL
+  GOOGLE_FORM_LIST_TOKEN
+)
+
+# The photo relay is conditional. Its absence keeps list synchronization
+# available and is verified as a disabled relay by the deployment smoke test.
+OPTIONAL_SECRETS=(
+  GOOGLE_FORM_IMAGE_RELAY_TOKEN
 )
 
 while [[ $# -gt 0 ]]; do
@@ -189,6 +213,11 @@ else
     for secret_name in "${REQUIRED_SECRETS[@]}"; do
       if ! printf '%s' "${secrets_json}" | grep -q "\"${secret_name}\""; then
         fail "The required repository secret '${secret_name}' is missing."
+      fi
+    done
+    for secret_name in "${OPTIONAL_SECRETS[@]}"; do
+      if ! printf '%s' "${secrets_json}" | grep -q "\"${secret_name}\""; then
+        log_warn "The optional repository secret '${secret_name}' is absent; the guest-photo relay remains disabled."
       fi
     done
   fi

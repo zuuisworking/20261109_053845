@@ -87,17 +87,32 @@ const nodeEnv = process.env.NODE_ENV || 'development';
 const isProduction = nodeEnv === 'production';
 const isTest = nodeEnv === 'test';
 
-function readSecretValue(name) {
+function readSecretValue(name, { requireCanonicalContainerPath = false } = {}) {
   const filePath = String(process.env[`${name}_FILE`] || '').trim();
   const environmentValue = process.env[name];
   if (filePath && environmentValue !== undefined && String(environmentValue).trim()) {
     throw new Error(`${name} and ${name}_FILE cannot both be configured.`);
   }
   if (filePath) {
+    if (
+      requireCanonicalContainerPath &&
+      !/^\/run\/secrets\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(filePath)
+    ) {
+      throw new Error(
+        `${name}_FILE must use the canonical /run/secrets/<file-name> path in production.`
+      );
+    }
     try {
+      const stats = fs.lstatSync(filePath);
+      if (!stats.isFile() || stats.isSymbolicLink()) {
+        throw new Error('NOT_A_REGULAR_FILE');
+      }
       return fs.readFileSync(filePath, 'utf8').trim();
     } catch (error) {
-      throw new Error(`${name}_FILE could not be read: ${error.code || 'READ_ERROR'}.`);
+      const code = error.message === 'NOT_A_REGULAR_FILE'
+        ? 'NOT_A_REGULAR_FILE'
+        : error.code || 'READ_ERROR';
+      throw new Error(`${name}_FILE could not be read: ${code}.`);
     }
   }
   return typeof environmentValue === 'string' ? environmentValue.trim() : '';
@@ -124,7 +139,49 @@ function resolveConfiguredValue(name, fallback = '') {
   return value || fallback;
 }
 
+function resolveOptionalSecret(name) {
+  const value = readSecretValue(name, {
+    requireCanonicalContainerPath: isProduction,
+  });
+  if (!value) return '';
+
+  if (value.length < 32) {
+    throw new Error(`${name} must contain at least 32 characters when configured.`);
+  }
+
+  if (
+    isProduction &&
+    /replace[-_]?with|fallback|change[-_]?me|placeholder|example|dummy|sample|super_secret/i.test(
+      value
+    )
+  ) {
+    throw new Error(`${name} contains a known placeholder value and cannot be used in production.`);
+  }
+
+  return value;
+}
+
 const sessionSecret = resolveSecret('SESSION_SECRET');
+const googleFormListToken = resolveOptionalSecret('GOOGLE_FORM_LIST_TOKEN');
+const googleFormImageRelayToken = resolveOptionalSecret(
+  'GOOGLE_FORM_IMAGE_RELAY_TOKEN'
+);
+
+if (
+  googleFormListToken &&
+  googleFormImageRelayToken &&
+  googleFormListToken === googleFormImageRelayToken
+) {
+  throw new Error(
+    'GOOGLE_FORM_LIST_TOKEN and GOOGLE_FORM_IMAGE_RELAY_TOKEN must be different values.'
+  );
+}
+
+if (isProduction && !googleFormListToken) {
+  throw new Error(
+    'GOOGLE_FORM_LIST_TOKEN must be explicitly configured in production.'
+  );
+}
 
 if (isProduction && !process.env.CLIENT_URL) {
   throw new Error('CLIENT_URL must be explicitly configured in production.');
@@ -256,6 +313,9 @@ module.exports = {
   maxAvatarBytes: 2 * 1024 * 1024,
   uploadDir,
   avatarUploadDir: path.join(uploadDir, 'avatars'),
+  guestUploadDir: path.join(uploadDir, 'guests'),
   trustProxyHops: parseTrustProxy(process.env.TRUST_PROXY),
   googleFormUrl: process.env.GOOGLE_FORM_APPS_SCRIPT_URL || '',
+  googleFormListToken,
+  googleFormImageRelayToken,
 };
