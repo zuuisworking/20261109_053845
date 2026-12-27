@@ -1,6 +1,7 @@
 # Implemented Database Architecture — SIGAP ULP Labuhan
 
-**Status:** Repository MongoDB/Mongoose implementation as reconciled on 27 November 2026. The field and index contract is normative in the [implemented schema](../database/schema.md). This document does not assert that a production database has been migrated, backed up, approved, or released.  
+**Status:** Repository MongoDB/Mongoose implementation as reconciled on 16 December 2026, including customer feeder data and bounded image metadata. The field and index contract is normative in the [implemented schema](../database/schema.md). This document does not assert that a production database has been migrated, backed up, approved, or released.
+
 **Evidence:** [Phase 0 audit](../audit/phase-0-audit.md), [ADR-0003](../decisions/ADR-0003-mongodb-data-modeling.md), [migration guide](../database/migration.md).
 
 ## 1. Storage responsibility
@@ -80,6 +81,13 @@ flowchart TB
 
 The full field type/nullability and index contract is in the [implemented schema](../database/schema.md). The architecture diagram intentionally shows relationships rather than duplicating every field.
 
+Image binaries are deliberately outside MongoDB. `users.avatarMetadata`,
+`transformers.imageMetadata`, and `guest_visits.imageMetadata` contain bounded
+path/MIME/size/status metadata only; the corresponding bytes live under the
+private persistent upload volume. This split keeps image data out of canonical
+documents and makes the separate upload-volume backup/restore/retention scope
+explicit.
+
 ## 3. Consistency boundaries
 
 | Boundary | Enforcement |
@@ -94,6 +102,7 @@ The full field type/nullability and index contract is in the [implemented schema
 | Import authority | Persisted job, owner, status, source hash, expiry, stored result |
 | Alias authority | Unique `aliasKey` and explicit `approvedBy`/`approvedAt` reference |
 | Session authority | Unique HMAC-hashed opaque credential with expiry and revocation state |
+| Image storage boundary | MongoDB stores bounded image metadata only; validated bytes and random relative paths live on the private persistent upload volume |
 
 ## 4. Read and write patterns
 
@@ -247,8 +256,9 @@ Detailed rules and the 27 November 2026 isolated dry-run evidence are in the [mi
 
 | Concern | Implemented/repository state | Release requirement |
 |---|---|---|
-| Backup | Backup/restore scripts and runbooks exist in the working tree | Approved schedule, target, encryption, and successful isolated restore rehearsal |
-| Restore | Repository tooling supports restore | Production operator sign-off and evidence |
+| MongoDB backup/restore | MongoDB-scoped backup/restore scripts and runbooks exist in the working tree | Approved schedule, target, encryption, and successful isolated restore rehearsal |
+| Upload-volume backup/restore | The MongoDB scripts do **not** cover `uploads_data`; no image-volume snapshot, restore rehearsal, off-host copy, or retention decision is established | Separate approved consistent snapshot, isolated restore rehearsal, encrypted off-host copy, and explicit live-file/backup retention decision before any production image release |
+| Restore | Repository tooling supports MongoDB restore; upload-volume restore remains an operator obligation | Production operator sign-off and evidence for both scopes |
 | Migration rollback | Migration is idempotent and dry-run capable | Verified pre-migration snapshot; no assumed destructive down-migration |
 | Source evidence | `.temp/sigap/` remains unchanged and is not the production backup | Preserve read-only boundary |
 | Import staging | Short-lived GridFS artifacts removed by cleanup/TTL | Approved retention/PII handling |
@@ -256,7 +266,7 @@ Detailed rules and the 27 November 2026 isolated dry-run evidence are in the [mi
 | Import jobs/issues | 24-hour job horizon | Approved retention policy |
 | Guest/source data | Model separates source visit time from synchronization time | Approved customer/guest PII privacy policy |
 
-The production topology, backup schedule, retention, restore target, and PII policy remain release blockers. The repository's presence of scripts is not evidence that a production restore or deployment has occurred.
+The production topology, MongoDB backup schedule, upload-volume backup/restore/retention plan, restore target, and PII policy remain release blockers. The repository's presence of MongoDB scripts is not evidence that either the database or private image bytes can be restored in production, nor that a deployment has occurred.
 
 ## 12. Database verification boundary
 

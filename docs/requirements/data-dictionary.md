@@ -31,6 +31,7 @@ The measurement source contains **53 transformer names**, not 53 independent mea
 | provenance kind | `source` | String | Yes | Trimmed; no enum in the current model | Runtime |
 | provenance file/row | `sourceFile`, `sourceRow` | String, Number | Yes | File maximum 255 characters; row is one-based | Runtime |
 | structured provenance | `sourceMetadata` | Mixed | Yes | For example `importJobId` | Runtime |
+| uploaded photo metadata | `imageMetadata` | Object | Yes | `path` (relative, `transformers/…`), `filename`, `originalName`, `mimeType` (`image/jpeg`, `image/png`, `image/webp`), `size` (≤ 5 MiB), `uploadedAt` | Operator upload |
 
 ### Identity and coordinate rules
 
@@ -71,9 +72,10 @@ The API representation exposes string `id` and `transformerId`, not MongoDB `_id
 | `id_pelanggan` / `IDPEL` | `customerId` | `customerId` | String | No | Exactly 12 ASCII digits; preserve leading zeros; unique | Customer CSV / operator |
 | `nama` / `NAMA` | `name` | `name` | String | No | Trim; nonempty; not unique; maximum 300 characters | Customer CSV / operator |
 | `tarif` / `TARIF` | `tariff` | `tariff` | String | Yes | Trim; no default tariff; maximum 100 characters | Customer CSV / operator |
+| derived from `tarif` / operator | `jenis` | `jenis` | String | Yes | Enum `Prabayar`/`Pascabayar`; a tariff ending in `T` is `Prabayar`, otherwise `Pascabayar`; an explicit operator/import value wins | Runtime / operator |
 | `daya` / `DAYA` | `powerRaw` | `power` | String | Yes | Preserve source representation; maximum 100 characters | Customer CSV / operator |
 | `daya` / `DAYA` | `powerVa` | `powerVa` | Number | Yes | Nonnegative safe-integer VA; `1.300` → `1300`, `900` → `900` | Customer CSV / operator |
-| `alamat` / `ALAMAT` | `address` | `address` | String | Yes | Preserve internal semicolon/punctuation; maximum 1,000 characters | Customer CSV / operator |
+| `alamat` / `ALAMAT` | `address` | `address` | String | Yes | Trim; remove the trailing `RT/RW` block and the trailing house-number marker (`NO` + number); preserve internal semicolon/punctuation and street/blok numbers; maximum 1,000 characters | Customer CSV / operator |
 | operator feeder | `feeder` | `feeder` | String | Yes | Trim; no default | Operator |
 | operator status | `status` | `status` | String | Yes | Trim; no default | Operator |
 | provenance kind | `source` | `source` | String | Yes | Trimmed; no enum in the current model | Runtime |
@@ -82,11 +84,28 @@ The API representation exposes string `id` and `transformerId`, not MongoDB `_id
 
 `powerRaw` is the storage name and `power` is its Mongoose alias/API representation. The API does not expose a field named `powerRaw`.
 
+Customer addresses are trimmed and the complete trailing `RT/RW` block is removed before persistence, followed by removal of the trailing house-number marker (a standalone `NO` and any house number after it). Street, blok, and lingkungan numbers that are not introduced by `NO` are preserved. The protected CSV/XLSX source remains unchanged, and the same rule applies to operator create/update, import, canonical migration, and the explicit existing-record address migration.
+
+The customer `jenis` category (`Prabayar`/`Pascabayar`) is stored explicitly and drives the **Daftar Pelanggan** category tabs. It is derived from the tariff when not supplied (tariff ending in `T` → `Prabayar`), and the existing population is backfilled by `migrate:customer-categories` from the pascabayar source plus tariff derivation.
+
+The optional customer `feeder` value is also accepted by the import path. The
+recognized source headers are `penyulang`, `feeder`, `feeder_name`,
+`kode_penyulang`, and `id_penyulang`. The value participates in the preview
+comparison and is written on commit. A file without the column leaves an
+existing customer `feeder` unchanged. `feeder` remains in the database, API, and
+export, but is no longer shown as a column in the **Data Pelanggan** table.
+
 CSV and XLSX shall reconcile for all 68,742 rows after the declared encoding/type normalization. Missing or ambiguous power does not become zero.
 
 ## 5. Guest visit
 
-The real Google Apps Script payload contract remains an external release gate. The current implementation accepts the documented compatibility aliases but does not prove compatibility with an approved production deployment.
+The Google Apps Script payload contract is implemented in the repository and is
+described in [the Apps Script integration guide](../../integrations/google-apps-script/README.md).
+The list branch returns a top-level JSON array and requires the independent
+`GOOGLE_FORM_LIST_TOKEN`; the image branch requires the separate
+`GOOGLE_FORM_IMAGE_RELAY_TOKEN`. The currently published deployment is still
+the older unauthenticated version, and the actual private-Drive behavior of the
+deployed Google account still has to be proven with a real synthetic upload.
 
 | Source/runtime input | Storage/API field | Type | Nullable | Validation/transformation |
 |---|---|---|---|---|
@@ -94,14 +113,33 @@ The real Google Apps Script payload contract remains an external release gate. T
 | source timestamp text | `timestampRaw` | String | Yes | Preserve bounded upstream text |
 | parseable source timestamp | `timestamp` | Date | Yes | Parse independently; never copy `syncedAt` |
 | `Nama Tamu` / `nama` | `guestName` | String | No | Trim; nonempty; maximum 200 characters |
+| `Nama Petugas` / `nama_petugas` | `officerName` | String | Yes | Trim; optional for legacy responses; maximum 200 characters |
 | `No HP` / `hp` | `phone` | String | No | Preserve text; 9–15 digits after removing non-digits |
 | `ID Pelanggan` | `customerId` | String | Yes | Never fabricate; upstream-bounded reference |
 | `Keperluan` | `purpose` | String | No | Trim; nonempty; maximum 1,000 characters |
 | provenance kind | `source` | String | No | Enum `google_form`, `manual` |
 | synchronization time | `syncedAt` | Date | Yes in model | Set by the sync service; distinct from visit time |
-| canonical idempotency key | `syncFingerprint` | String | No | Version-2 SHA-256; unique |
+| canonical idempotency key | `syncFingerprint` | String | No | Version-2 SHA-256; unique; never derived from photo fields |
+| upstream photo state | `imageStatus` | String | No | Enum `none`, `available`, `failed` (aggregate across photos); model default `none` |
+| stored photos | `images` | Array | No | One entry per uploaded photo (the Form question allows multiple files); default `[]`. Each entry: `path` (relative, `guests/…`), `filename`, `originalName`, `mimeType` (`image/jpeg`, `image/png`, `image/webp`), `size` (≤ 2 MiB), `uploadedAt`, and internal `sourceFileId` (Drive file id; never exposed by the API) |
+| photo failure code | `imageErrorCode` | String | Yes | Stable upper-case code, for example `IMAGE_RELAY_TIMEOUT` or `IMAGE_STORAGE_ERROR`; never exposed by the API |
 
-The guest list response exposes `id`, `timestamp`, `timestampRaw`, `syncedAt`, `source`, and `sourceRecordId` as applicable.
+The guest list response exposes `id`, `officerName`, `timestamp`, `timestampRaw`, `syncedAt`, `source`, `sourceRecordId`, `hasImage`, `imageCount`, `images` (each `{ url, name, mimeType, size }`), and `imageStatus`. It never exposes each photo's internal `sourceFileId`, `imageErrorCode`, the relay token, or a public Drive link.
+
+### Persistent image storage
+
+Avatar, transformer, and guest photos share one storage service. Only metadata
+is stored in MongoDB; the bytes live on the persistent upload volume.
+
+| Resource | Directory | Maximum size | Access |
+|---|---|---|---|
+| Avatar | `storage/uploads/avatars` | 2 MiB | Owning user or `superadmin` |
+| Transformer photo | `storage/uploads/transformers` | 5 MiB | Any authenticated session |
+| Guest photo | `storage/uploads/guests` | 2 MiB | `admin` or `superadmin` |
+
+Every stored path is relative to `UPLOAD_DIR`, uses a server-generated random
+filename, and is validated against path traversal before it is resolved or
+removed.
 
 ## 6. User and session
 

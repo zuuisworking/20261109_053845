@@ -15,7 +15,7 @@ These requirements describe the implemented repository contract. The exact reque
 
 ## FR-02: Dashboard and GIS
 
-- **FR-02.1**: The system shall summarize total, analyzable, not-analyzable, pincang, and overload transformer counts for the selected WBP/LWBP period, plus customer and guest totals.
+- **FR-02.1**: The system shall summarize total, analyzable, not-analyzable, pincang, and overload transformer counts for the selected WBP/LWBP period. The dashboard shall show the customer total as **Total Pelanggan** and the guest total as **Daftar Tamu** as two distinct cards, each navigating to its own page.
 - **FR-02.2**: `notAnalyzableTotal` shall count records that lack valid electrical-analysis eligibility for the selected period.
 - **FR-02.3**: The dashboard shall retain summaries for both periods while using the selected period for anomaly counts, previews, and map statuses.
 - **FR-02.4**: The map shall consume backend GeoJSON `FeatureCollection` data with `Point` coordinates ordered `[longitude, latitude]` and shall render only valid point features.
@@ -36,6 +36,11 @@ These requirements describe the implemented repository contract. The exact reque
 - **FR-03.10**: Transformer display names shall be trim + Unicode NFC, and `nameKey` shall be NFC + trim + Unicode full case folding with a unique `transformer_name_key_unique` index.
 - **FR-03.11**: Operator-created provenance shall use `source: "operator"`; an update shall preserve existing provenance. Capacity shall hold one numeric kVA value; a compound label shall remain raw for review.
 - **FR-03.12**: Canonical location shall be GeoJSON `Point` `[longitude, latitude]`. When raw coordinates accompany a location, they shall parse to the same longitude/latitude pair.
+- **FR-03.13**: Each transformer shall have at most one optional photo. The photo shall be uploaded, replaced, and deleted through the dedicated `POST|GET|DELETE /transformers/:id/image` endpoints; the JSON transformer write body shall never create, replace, or delete it.
+- **FR-03.14**: Transformer photos shall accept JPEG, PNG, and WebP only, shall match the declared MIME type against the file signature, shall not exceed 5 MiB, and shall be stored on the persistent upload volume with a server-generated filename. Image bytes shall not be embedded in MongoDB.
+- **FR-03.15**: Replacing a transformer photo shall store the new file and commit its metadata before the previous file is removed. Deleting a transformer shall also remove its photo file.
+- **FR-03.16**: Transformer photo retrieval shall require an authenticated session; upload and delete shall require `admin` or `superadmin`.
+- **FR-03.17**: A local upload-volume write failure shall return `500 IMAGE_STORAGE_ERROR`, shall not expose the filesystem error, and shall best-effort remove a partial file before the request fails.
 
 ## FR-04: Measurement management
 
@@ -47,6 +52,8 @@ These requirements describe the implemented repository contract. The exact reque
 
 ## FR-05: Customer and guest management
 
+The operator-facing UI exposes **Data Pelanggan** and **Daftar Tamu** as two separate pages over separate populations. The customer page owns customer CRUD, server-side search and pagination, import, and export. The guest page is read-only apart from the manual backend synchronization and export actions; it receives visitor data from the Google Form and has no guest create, edit, delete, or import surface.
+
 - **FR-05.1**: Customer list queries shall use server-side pagination and bounded search by customer ID, name, and address.
 - **FR-05.2**: `customerId` shall be a string containing exactly 12 ASCII digits and shall preserve leading zeros.
 - **FR-05.3**: Customer responses shall expose raw power text as `power` and the derived nonnegative integer as `powerVa`. Missing or malformed power shall not become zero.
@@ -55,6 +62,23 @@ These requirements describe the implemented repository contract. The exact reque
 - **FR-05.6**: Each guest record shall be validated independently. Malformed records shall be counted as rejected and shall not create fallback rows.
 - **FR-05.7**: A versioned SHA-256 fingerprint and unique `syncFingerprint` index shall make repeated synchronization idempotent.
 - **FR-05.8**: Guest responses shall expose parsed `timestamp`, original `timestampRaw`, `syncedAt`, `source`, and `sourceRecordId`; `syncedAt` shall never replace the source visit time.
+- **FR-05.9**: Customer CRUD shall expose `customerId`, `name`, `tariff`, `power`, `address`, and the optional `feeder`. Deleting a customer shall remain restricted to `superadmin`.
+- **FR-05.10**: The customer import shall accept an optional `feeder` column, compare it during preview, and persist it on commit; an import file without that column shall not erase an existing feeder value.
+- **FR-05.11**: Each guest may have at most one optional photo submitted through the Google Form question titled `Foto Dokumentasi`. The backend shall store a local copy on the persistent upload volume and shall never embed image bytes in MongoDB or expose a public Drive link.
+- **FR-05.12**: Guest photo metadata shall not affect `syncFingerprint`. A guest synchronized without a photo may receive its photo in a later synchronization without creating a duplicate document. The `Foto Dokumentasi` question shall accept multiple files, so a guest may carry several photos stored as an `images` array; each photo is relayed and stored individually and a photo already stored (matched by its upstream file id) shall be skipped rather than re-fetched.
+- **FR-05.13**: A failed guest photo download or local upload-volume write shall not delete the guest record or the guest's other stored photos. The guest shall remain stored, a photo that could not be stored shall be reported in the synchronization summary, and the next synchronization shall retry it. A failed local write shall not leave a partial file in the upload directory, and a stored photo the source no longer references shall be removed only after the new `images` array is committed.
+- **FR-05.14**: Guest photos shall be retrievable only through the authenticated admin endpoint `GET /guests/:id/image/:index` (zero-based index into the guest's `images` array). The relay token, upstream file identifier (`sourceFileId`), and filesystem path shall never be returned to the browser.
+- **FR-05.15**: The main content area of every page shall use the same responsive padding (`p-4` on mobile, `sm:p-6` from the small breakpoint upward).
+- **FR-05.16**: The operator UI shall expose **Data Pelanggan** and **Daftar Tamu** as separate pages over separate customer and guest populations. Dashboard customer and guest totals shall remain distinct and navigate to their respective pages.
+- **FR-05.17**: The **Data Pelanggan** page shall expose customer create, edit, and delete actions, server-side search and pagination, and customer import and export controls. Guest synchronization shall not create or modify a customer.
+- **FR-05.18**: The **Daftar Tamu** page shall remain read-only except for manual backend synchronization and export. It shall have no guest create, edit, delete, or import action, and the browser shall not call Google directly.
+- **FR-05.19**: The guest table shall include a **Foto Dokumentasi** column that distinguishes an available stored copy, a failed retrieval (`Gagal Diambil`), and no photo (`Belum Ada Foto`). The browser shall not receive the internal image error code, upstream Drive file id, or relay token.
+- **FR-05.20**: The Google guest-list branch shall require a server-only `GOOGLE_FORM_LIST_TOKEN` that is at least 32 characters, differs from the relay token, is never exposed to the browser, and is required for production startup. Its value shall match the Apps Script Script Property of the same name.
+- **FR-05.21**: The Google photo-relay branch shall require a separate, server-only `GOOGLE_FORM_IMAGE_RELAY_TOKEN` that is at least 32 characters when configured and differs from the list token. This credential shall be conditional: the list synchronization remains available when the optional photo relay is not configured. Its value, when enabled, shall match the Apps Script Script Property of the same name.
+- **FR-05.22**: For each Google branch token, the backend runtime shall support either the inline environment value or the corresponding file-backed `*_FILE` value, shall reject simultaneous inline/file configuration, and shall keep the value out of frontend bundles, browser storage, API responses, and normal logs. The Compose contract shall forward both forms and mount file-backed secrets read-only under `/run/secrets`.
+- **FR-05.23**: A per-image relay or local-storage failure shall be isolated from the guest-list synchronization. It shall normally produce a successful `200` synchronization summary with `imageFailedCount`, or `imageDeferredCount` when the 50-attempt/30-second aggregate image budget is exhausted. Later images in the same batch shall still be processed, and internal `imageErrorCode` values shall not be returned as HTTP API envelope errors.
+- **FR-05.24**: The **Daftar Tamu** table and guest export shall expose the optional **Nama Petugas** received from the Google Form question titled `Nama Petugas`. The field shall not participate in `syncFingerprint`, and a non-empty value shall update an existing visit without creating a duplicate.
+- **FR-05.25**: Customer addresses supplied by import, operator writes, or canonical migration shall have their trailing `RT/RW` block removed before persistence. The protected source CSV/XLSX shall remain unchanged, and existing customer records shall be cleaned through the explicit dry-run/apply address migration.
 
 ## FR-06: Import and export
 
@@ -70,6 +94,7 @@ These requirements describe the implemented repository contract. The exact reque
 - **FR-06.10**: The system shall export transformer, customer, and guest data to CSV/XLSX. CSV shall use semicolon delimiters, UTF-8 BOM, and spreadsheet-safe quoting/formula neutralization.
 - **FR-06.11**: Export shall enforce a 100,000-row maximum and return an explicit error for a larger population instead of silently truncating or returning a partial file.
 - **FR-06.12**: Export shall enforce a maximum output-byte ceiling in addition to the row ceiling, shall not hold the complete export in memory, and shall reject exports above the configured concurrent-export limit with an explicit error.
+- **FR-06.13**: Export shall not embed image binaries. A guest export may record the photo status, while the photo itself remains available only through the authenticated admin image endpoint.
 
 ## FR-07: Canonical data and migration
 
@@ -91,4 +116,4 @@ These requirements describe the implemented repository contract. The exact reque
 
 ## Implementation status
 
-The behaviors above are present in the current repository contract and test suite. Production migration approval, the seven aliases, the real Google Apps Script contract, production image scan/publication, and operational deployment remain release gates; see the [implementation plan](../implementation-plan.md) and [testing strategy](../testing/strategy.md).
+The behaviors above are present in the current repository contract and test suite. Production migration approval, the seven aliases, operator approval and Script Property provisioning for Google Apps Script, protected deployment publication, real synthetic Google/Drive verification, production image scan/publication, and operational deployment remain release gates; see the [implementation plan](../implementation-plan.md) and [testing strategy](../testing/strategy.md).

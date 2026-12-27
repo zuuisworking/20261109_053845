@@ -185,6 +185,7 @@ approved with.
 | Artefact | Behaviour on rollback |
 |---|---|
 | The MongoDB volume | Never touched by an image rollback. A data rollback is a separate, break-glass operation. |
+| The `uploads_data` volume | Never touched by an application-image rollback. Image-byte restoration is a separate break-glass operation and requires the independently approved upload-volume backup/rehearsal evidence. |
 | The Caddy TLS certificate and ACME account | Preserved in the `caddy_data` volume. |
 | The `caddy_config` volume | Preserved. |
 | The bootstrap root credential | Not revoked by a rollback; see `deploy/mongo/README.md`. |
@@ -211,5 +212,10 @@ approved with.
 - Restoring the database during an incident assumes that an off-host backup
   exists and is readable. That backup target is an external obligation; see
   [Backup and restore](backup-restore.md#3-external-obligations-that-are-not-implemented).
+- Restoring private avatar, transformer, or guest image bytes during an
+  incident assumes a separate encrypted off-host `uploads_data` backup and an
+  approved restore rehearsal. MongoDB backup evidence does not cover that
+  volume; see
+  [Backup and restore](backup-restore.md#16-uploaded-image-bytes-are-outside-this-mongodb-backup).
 - The incident record, the on-call schedule, and the communication channel are
   organisational obligations and are not configured by this repository.

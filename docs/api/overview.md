@@ -1,6 +1,6 @@
 # REST API Contract — SIGAP ULP Labuhan
 
-**Contract status:** Implemented API contract, reconciled with the backend routes and the frontend client on 27 November 2026. It describes repository behavior; it does not assert production approval or successful external operations.  
+**Contract status:** Implemented API contract, reconciled with the backend routes and the frontend client on 16 December 2026. It describes repository behavior; it does not assert production approval or successful external operations.
 **Related records:** [implementation plan](../implementation-plan.md), [canonical schema](../database/schema.md), [Phase 0 audit](../audit/phase-0-audit.md), [ADR-0005](../decisions/ADR-0005-secure-cookie-session-auth.md), [ADR-0006](../decisions/ADR-0006-import-preview-and-upsert.md).
 
 ## 1. Transport and versioning
@@ -8,7 +8,7 @@
 | Property | Contract |
 |---|---|
 | Base path | `/api/v1` |
-| Request/response media type | `application/json; charset=utf-8`, except multipart upload, avatar download, and file export endpoints |
+| Request/response media type | `application/json; charset=utf-8` by default; multipart requests use `multipart/form-data`; binary responses are returned by avatar, transformer-photo, guest-photo download, and export endpoints |
 | Public API version | `1`; an incompatible change requires a new base path |
 | Resource IDs | MongoDB ObjectId strings encoded as 24 lowercase hexadecimal characters |
 | Dates and times | Server timestamps use ISO 8601 UTC. A source/operator measurement date is `YYYY-MM-DD`; a source/operator measurement time is `HH:mm`. A missing source date/time is JSON `null`. |
@@ -74,7 +74,7 @@ Transformer and anomaly lists additionally have a top-level `counts` object. It 
 
 ### 2.4 File-response exception
 
-Successful CSV/XLSX export responses are files, not JSON envelopes. Avatar download is also a binary response. Their headers are described in Sections 4 and 15.
+Successful CSV/XLSX export responses and avatar, transformer-photo, and guest-photo downloads are files, not JSON envelopes. Their behavior is described in Sections 4.5, 7.4, 10.2, and 15.
 
 ## 3. HTTP status codes
 
@@ -97,6 +97,8 @@ Successful CSV/XLSX export responses are files, not JSON envelopes. Avatar downl
 | `502` | Upstream Google service returned an invalid or unsuccessful response |
 | `503` | Required dependency/configuration is unavailable, including an unconfigured Google integration |
 | `504` | Upstream Google service timed out |
+
+The `502`/`503`/`504` Google entries above describe failures of the guest-list branch or its required configuration. A failure while relaying one optional guest photo is isolated and is normally reported in a successful `200` synchronization summary through `imageFailedCount` or `imageDeferredCount`, not as an HTTP error envelope.
 
 ## 4. Authentication, sessions, CSRF, and CORS
 
@@ -173,7 +175,7 @@ sequenceDiagram
 | `POST` | `/auth/profile/avatar` | Session + CSRF + Origin | Multipart field `avatar`; JPEG, PNG, or WebP; maximum 2 MiB | `200` updated user and avatar URL |
 | `GET` | `/auth/avatar/:userId` | Session; own avatar or `superadmin` | None | `200` image bytes |
 
-`PUT /auth/profile` does not accept `avatar`. Avatar upload has its own multipart endpoint and validates both the declared MIME type and file signature.
+`PUT /auth/profile` does not accept `avatar`. Avatar upload has its own multipart endpoint and validates both the declared MIME type and file signature. A local upload-volume write failure returns `500 IMAGE_STORAGE_ERROR`, removes a partial target file best-effort, and exposes no filesystem path or operating-system error.
 
 Login and `/auth/me` response data:
 
@@ -306,6 +308,8 @@ A transformer serialization has this base shape:
 ```json
 {
   "id": "66b000000000000000000010",
+  "hasImage": false,
+  "imageUrl": null,
   "name": "ML.391",
   "feeder": null,
   "capacity": "100 kVA",
@@ -326,7 +330,7 @@ A transformer serialization has this base shape:
 }
 ```
 
-`location.coordinates` is `[longitude, latitude]`. `nameKey` is a storage/upsert key and is not exposed in the transformer API response.
+`location.coordinates` is `[longitude, latitude]`. `nameKey` is a storage/upsert key and is not exposed in the transformer API response. `hasImage` reports whether one optional photo is stored; `imageUrl` is the relative, session-protected URL of that photo or `null`. Filesystem paths and upload metadata are never exposed.
 
 The canonical embedded measurement object is:
 
@@ -381,6 +385,9 @@ loadingPercent = averageCurrent / nominalCurrent * 100
 | `POST` | `/transformers` | Transformer write body below | `201` created transformer |
 | `PUT` | `/transformers/:id` | Full transformer write body | `200` updated transformer |
 | `DELETE` | `/transformers/:id` | None; `superadmin` only | `200` `{ "id": "...", "deleted": true }`; measurements are deleted with the transformer |
+| `GET` | `/transformers/:id/image` | None; any authenticated session | `200` image bytes (`image/jpeg`, `image/png`, or `image/webp`) |
+| `POST` | `/transformers/:id/image` | `multipart/form-data` with one `image` part; `admin` or `superadmin` | `200` updated transformer |
+| `DELETE` | `/transformers/:id/image` | None; `admin` or `superadmin` | `200` `{ "id": "...", "deleted": true }` |
 
 `q` matches transformer name, feeder, or capacity using a bounded escaped server-side query. The fixed default order is `nameKey` ascending, then `_id` ascending. Unbalanced order is descending unbalance; overloaded order is descending loading.
 
@@ -459,6 +466,45 @@ Rules:
 ```
 
 Only transformers with a valid location appear in `features`.
+
+### 7.4 Transformer photo
+
+A transformer may have at most one optional photo. The photo is managed through
+the dedicated image endpoints, never through the JSON transformer write body.
+
+- `POST /transformers/:id/image` accepts `multipart/form-data` with exactly one
+  `image` part. It creates the photo when the transformer has none and replaces
+  the stored photo when it already has one. Success is `200` with the updated
+  transformer representation (`hasImage: true`, `imageUrl` set).
+- `GET /transformers/:id/image` returns the stored bytes. It requires an
+  authenticated session and responds with `Cache-Control: private, no-store`.
+  A transformer without a photo returns `404 RESOURCE_NOT_FOUND`.
+- `DELETE /transformers/:id/image` removes the metadata and the stored file.
+  Success is `200` with `{ "id": "...", "deleted": true }`.
+- Upload and delete require `admin` or `superadmin`; retrieval requires only a
+  valid session so the photo is never a public asset.
+
+Validation and storage rules:
+
+- Accepted formats are JPEG, PNG, and WebP. The declared multipart MIME type
+  must match the detected file signature; a mismatch is
+  `415 UNSUPPORTED_MEDIA_TYPE`.
+- The maximum size is 5 MiB (`5242880` bytes). A larger file is
+  `413 PAYLOAD_TOO_LARGE`; an empty or missing `image` part is
+  `400 MALFORMED_MULTIPART`.
+- The file is written to the persistent upload volume under
+  `storage/uploads/transformers` with a server-generated random filename. The
+  original file name is sanitized metadata only. Image bytes are never embedded
+  in MongoDB.
+- On replacement the new file is stored and the metadata is committed first; the
+  previous file is removed only after that write succeeds. Deleting a
+  transformer also removes its photo file.
+- A local filesystem write failure returns `500 IMAGE_STORAGE_ERROR`, removes a
+  partial target file best-effort, and exposes no filesystem path or operating
+  system error to the client. The original error is retained as non-client
+  cause metadata for server-side diagnostics.
+- `PUT /transformers/:id` is a full replacement for the writable business
+  fields only. It never deletes or replaces the photo.
 
 ## 8. Measurements
 
@@ -567,13 +613,15 @@ Rules:
 
 | Method | Path | Request | Success |
 |---|---|---|---|
-| `GET` | `/customers` | Pagination plus optional `q` | `200` paginated customer list |
+| `GET` | `/customers` | Pagination, optional `q`, and optional `jenis` | `200` paginated customer list with `counts` |
 | `GET` | `/customers/:id` | None | `200` customer detail |
 | `POST` | `/customers` | Customer write body | `201` created customer |
 | `PUT` | `/customers/:id` | Full customer write body | `200` updated customer |
 | `DELETE` | `/customers/:id` | None; `superadmin` only | `200` `{ "id": "...", "deleted": true }` |
 
 `q` matches an anchored customer-ID prefix or customer name/address using a bounded server-side query. The fixed order is `customerId` ascending, then `_id` ascending. Customer names are not unique.
+
+`jenis` filters the list to a service category: `prabayar` or `pascabayar` (case-insensitive; `semua`/`all`/omitted means no filter). The response also carries top-level `counts` `{ total, prabayar, pascabayar }` computed over the same `q` search (before the `jenis` filter), used by the category tabs.
 
 Customer write body:
 
@@ -582,9 +630,11 @@ Customer write body:
   "customerId": "000000000001",
   "name": "Customer name",
   "tariff": null,
+  "jenis": null,
   "power": "1.300",
   "powerVa": 1300,
-  "address": null
+  "address": null,
+  "feeder": null
 }
 ```
 
@@ -593,9 +643,18 @@ Rules:
 - `customerId` is required and must contain exactly 12 ASCII digits; it is stored and returned as a string.
 - `name` is required, non-empty after trimming, and at most 300 characters.
 - `tariff`, raw `power`, and `address` are optional and nullable, with maximum lengths of 100, 100, and 1,000 characters respectively; no tariff default is applied. `powerVa` is a nonnegative safe integer.
+- `jenis` is optional and nullable, constrained to `Prabayar` or `Pascabayar`. When omitted or `null`, the server derives it from `tariff` (a tariff ending in `T` is `Prabayar`, otherwise `Pascabayar`). An explicit value wins.
+- `feeder` is optional and nullable, trimmed, and at most 200 characters. It is the optional customer-side feeder/penyulang reference; it is not used for electrical analysis and is no longer shown as a column in the Data Pelanggan table (it remains in the API and export).
 - Supply `power`, `powerVa`, or both. If only `power` is supplied, the server derives `powerVa` using the explicit Indonesian thousands rule. If only `powerVa` is supplied, the server uses its canonical integer text for `power`. If both are supplied and disagree, return `422 POWER_VALUE_MISMATCH`.
 - A malformed or ambiguous power value returns `422 INVALID_POWER_VALUE`; it is not replaced with zero.
-- `PUT` is full replacement for the writable optional fields. Omitted `tariff`, `power`/`powerVa`, and `address` clear. Existing provenance is preserved.
+- `PUT` is full replacement for the writable optional fields. Omitted `tariff`, `power`/`powerVa`, `address`, and `feeder` clear. Existing provenance is preserved.
+- Customer addresses are trimmed and their trailing `RT/RW` block and trailing house-number marker (`NO` + number) are removed on create, update, import, and canonical migration. Street/blok numbers not introduced by `NO` are preserved. The protected source CSV/XLSX remains unchanged; existing records are cleaned through the explicit `migrate:customer-addresses` dry-run/apply command.
+
+Customer import accepts the optional `feeder` column through the header aliases
+`penyulang`, `feeder`, `feeder_name`, `kode_penyulang`, and `id_penyulang`.
+When the uploaded file contains that column, the value participates in the
+preview comparison and is written on commit. When the column is absent, an
+existing customer keeps its stored feeder value.
 
 ## 10. Guests and Google synchronization
 
@@ -605,6 +664,7 @@ Rules:
 {
   "id": "66b000000000000000000040",
   "guestName": "Guest name",
+  "officerName": "Officer name",
   "phone": "08123456789",
   "customerId": null,
   "purpose": "Visit purpose",
@@ -614,6 +674,10 @@ Rules:
   "syncedAt": "2026-11-27T12:00:00.000Z",
   "syncFingerprint": "hexadecimal-sha-256",
   "sourceRecordId": null,
+  "hasImage": false,
+  "imageCount": 0,
+  "images": [],
+  "imageStatus": "none",
   "createdAt": "2026-11-27T12:00:00.000Z",
   "updatedAt": "2026-11-27T12:00:00.000Z"
 }
@@ -621,14 +685,25 @@ Rules:
 
 `timestamp` is the parsed source visit date or `null`; it is never replaced by `syncedAt`. `timestampRaw` preserves source text when present. `sourceRecordId` preserves a stable upstream identifier when supplied.
 
+`imageStatus` is `none`, `available`, or `failed` (aggregate across all photos).
+`hasImage` reports whether any stored photo exists, `imageCount` is the number
+of stored photos, and `images` lists each as `{ url, name, mimeType, size }`
+where `url` is the relative, session-protected per-index URL
+(`/guests/:id/image/:index`). The upstream Drive file id, the relay token, the
+filesystem path, and the upstream error detail are never exposed in the API
+response.
+
 ### 10.2 Guest endpoints
 
 | Method | Path | Request | Success |
 |---|---|---|---|
 | `GET` | `/guests` | Pagination plus optional `q` | `200` paginated guest list |
 | `POST` | `/guests/sync` | Empty JSON object | `200` synchronization summary |
+| `GET` | `/guests/:id/image/:index` | None; `admin` or `superadmin` | `200` image bytes (`image/jpeg`, `image/png`, or `image/webp`) |
 
-Both endpoints require `admin` or `superadmin`. `q` matches guest name, phone, purpose, or an exact customer ID. The fixed order is `timestamp` descending, then `_id` descending.
+All three endpoints require `admin` or `superadmin`. `q` matches guest name, officer name, phone, purpose, or an exact customer ID. The fixed order is `timestamp` descending, then `_id` descending.
+
+A guest may carry more than one documentation photo. `GET /guests/:id/image/:index` serves the local copy at zero-based `:index` within the guest's stored `images` array (the guest list exposes each photo's `url`). It responds with `Cache-Control: private, no-store`; a guest without a stored photo, or an out-of-range index, returns `404 RESOURCE_NOT_FOUND`. No Google Drive link or file identifier is returned.
 
 Synchronization response:
 
@@ -646,6 +721,11 @@ Synchronization response:
     "rejectedCount": 0,
     "invalidRows": [],
     "invalidRowsTruncated": false,
+    "imageFetchedCount": 0,
+    "imageStoredCount": 0,
+    "imageFailedCount": 0,
+    "imageSkippedCount": 0,
+    "imageDeferredCount": 0,
     "lastSyncTime": "2026-11-27T12:00:00.000Z"
   }
 }
@@ -656,14 +736,49 @@ The zero values and timestamp illustrate the response shape only. `lastSyncTime`
 Synchronization behavior:
 
 1. The browser asks the backend to synchronize; it never receives the Apps Script URL or credentials. The frontend sends only `{}`.
-2. The backend calls the configured server-only Apps Script URL with a bounded timeout, response-size limit, and redirect/host allowlist.
+2. The backend calls the configured server-only Apps Script URL with the `GOOGLE_FORM_LIST_TOKEN` query credential, a bounded timeout, response-size limit, and redirect/host allowlist. The token is never returned to the browser.
 3. Each valid source record receives a versioned SHA-256 fingerprint derived from canonical timestamp, guest name, and phone fields.
-4. Valid new records are inserted; an existing fingerprint is skipped; invalid records are rejected and counted.
+4. Valid new records are inserted; an existing fingerprint is skipped as a duplicate, while a non-empty upstream officer name may update that existing visit without changing its fingerprint. Invalid records are rejected and counted.
 5. The backend inserts no static fallback guest.
-6. Missing integration configuration returns `503 DEPENDENCY_UNAVAILABLE`; an invalid upstream payload returns `502 UPSTREAM_INVALID_RESPONSE`; a timeout returns `504 UPSTREAM_TIMEOUT`.
+6. Missing URL configuration returns `503 DEPENDENCY_UNAVAILABLE`; a missing list token returns `503 GOOGLE_FORM_LIST_TOKEN_NOT_CONFIGURED` before any upstream request. An upstream token rejection returns `502 UPSTREAM_AUTH_FAILED`, an upstream authentication configuration error returns `503 UPSTREAM_AUTH_NOT_CONFIGURED`, an invalid upstream payload returns `502 UPSTREAM_INVALID_RESPONSE`, and a timeout returns `504 UPSTREAM_TIMEOUT`.
 7. The endpoint has a dedicated request-rate ceiling (`429 RATE_LIMITED`) scoped to the authenticated user and the trusted client address. The default budget is 10 requests per 60 seconds per bucket and is configurable with `GUEST_SYNC_RATE_LIMIT_MAX` and `GUEST_SYNC_RATE_LIMIT_WINDOW_MS`. Every authenticated attempt counts, successful attempts included, and a rejected request never reaches the upstream integration.
 8. Concurrent requests are coalesced into one active upstream fetch and database upsert. The first caller and every waiting caller receive the same `200` summary, so a burst of requests cannot multiply upstream traffic or duplicate writes. The coordination is process-local; a multi-instance deployment needs a shared lock to extend it across instances.
-9. A failed synchronization releases the active operation; the next request starts a fresh attempt instead of replaying the cached failure.
+9. A failed synchronization releases the active operation; the next request starts a fresh attempt instead of replaying the cached failure. A MongoDB operation failure returns `503 DEPENDENCY_UNAVAILABLE` rather than a false success summary.
+10. Each optional upstream photo (a guest may carry several) is fetched through the separately token-protected relay branch, validated for MIME/signature/size, and stored as a local copy under `storage/uploads/guests`. Photos never change `syncFingerprint`, so an existing guest receives its photo(s) on a later synchronization without creating a duplicate document, and a photo already stored (matched by its upstream file id) is skipped rather than re-fetched.
+11. `imageFetchedCount` counts relay attempts, `imageStoredCount` counts photos written to the persistent volume, `imageFailedCount` counts photos that could not be stored, `imageSkippedCount` counts photos that were already stored and therefore not fetched again, and `imageDeferredCount` counts photos deferred because the 50-attempt or 30-second image budget was exhausted.
+12. A failed photo fetch never deletes the guest record. The guest is kept with `imageStatus: "failed"`, the failure is counted in the summary, and the next synchronization retries the download. When a previously stored copy exists, it is retained until a new copy is successfully stored. Each relay timeout is capped by the remaining 30-second image budget, so a request cannot overrun that overall window by the full per-request timeout.
+
+### 10.3 Guest photo relay
+
+The upstream Apps Script exposes two branches on the same stable deployment URL:
+
+- the default branch returns the top-level JSON array of guest records, including
+  the optional `imageStatus` and `images` array (`{ fileId, name, mimeType,
+  size }` per uploaded photo), and requires the `GOOGLE_FORM_LIST_TOKEN` secret;
+- the `action=image` branch returns one base64-encoded photo for a given
+  `fileId` and requires the independent `GOOGLE_FORM_IMAGE_RELAY_TOKEN` secret.
+  The backend calls it once per photo, so a guest with several photos is relayed
+  and stored photo by photo under the shared attempt/time budget.
+
+The list token is read only by the backend from `GOOGLE_FORM_LIST_TOKEN` or
+`GOOGLE_FORM_LIST_TOKEN_FILE` and must match the matching Apps Script Script
+Property. Exactly one inline/file source may be configured. It must contain at
+least 32 characters, production startup requires it, and it must differ from
+the relay token. A rejected upstream token produces `502 UPSTREAM_AUTH_FAILED`;
+an upstream script whose list authentication is not configured produces
+`503 UPSTREAM_AUTH_NOT_CONFIGURED`.
+
+The relay token is read only by the backend from
+`GOOGLE_FORM_IMAGE_RELAY_TOKEN` or `GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE` and
+must match the matching Apps Script Script Property. Exactly one inline/file
+source may be configured. When configured, it must contain at least 32
+characters and differ from the list token; it is conditional and may remain
+absent when the photo relay is not enabled. When the token is not configured, a
+guest photo cannot be fetched: the guest record is still synchronized and the
+summary reports `imageFailedCount`; the internal guest row records
+`imageErrorCode: "IMAGE_RELAY_NOT_CONFIGURED"`, but that internal code and the
+upstream file id are not exposed by the API. Neither token is returned by the
+API, written to logs, or sent to the browser.
 
 ## 11. Imports
 
@@ -806,8 +921,9 @@ Alias writes are validated strictly: only `aliasName` (maximum 200 characters), 
 | Profile | At least one of `fullName`, `email` | Profile values may be null | Unknown fields rejected; email syntax validated when non-null |
 | Transformer | `name` | All other canonical source fields | Unique name key; valid GeoJSON; positive `capacityKva` when supplied; full-replacement update |
 | Measurement | `period`, manual voltage and incoming values | Date/time and branch values | Non-negative finite values; period enum; unique transformer/period; full-replacement write |
-| Customer | `customerId`, `name` | `tariff`, `power`, `powerVa`, `address` | 12-digit customer ID; power agreement; no tariff/power default; full-replacement update |
-| Guest sync | Upstream guest name, phone, and purpose | Customer ID and source date may be null | Strict upstream validation; no placeholder insertion |
+| Customer | `customerId`, `name` | `tariff`, `power`, `powerVa`, `address`, `feeder` | 12-digit customer ID; power agreement; no tariff/power default; full-replacement update |
+| Guest sync | Upstream guest name, phone, and purpose | Officer name, customer ID, and source date may be null | Strict upstream validation; no placeholder insertion |
+| Image upload | One `image` multipart part | None | JPEG/PNG/WebP only; declared MIME must match the magic bytes; transformer 5 MiB, guest 2 MiB |
 | Import | `file`, `kind`, `format` | `encoding`, `sheet`, `mapping` | Size/content/type checks; complete-row validation; source hash |
 | Alias | `aliasName`, `transformerId`, `reason` | None | Alias key unique; target transformer must exist |
 
@@ -851,9 +967,46 @@ No validation path may coerce a missing value to zero, an empty string, today's 
 | `429` | `RATE_LIMITED` | Login or guest-synchronization request rate exceeds the configured limit, or too many exports are running concurrently |
 | `500` | `INTERNAL_ERROR` | Unexpected server failure |
 | `500` | `IMPORT_COMMIT_INTERRUPTED` | A transient commit failure occurred; already-applied rows are safe and the same job/token may be retried |
-| `502` | `UPSTREAM_INVALID_RESPONSE` | Google upstream response is invalid or unsuccessful |
+| `502` | `UPSTREAM_INVALID_RESPONSE` | The Google guest-list branch returned an invalid or unsuccessful response |
+| `502` | `UPSTREAM_AUTH_FAILED` | Google Apps Script rejected the configured guest-list token |
 | `503` | `DEPENDENCY_UNAVAILABLE` | Required runtime dependency or integration configuration is absent |
-| `504` | `UPSTREAM_TIMEOUT` | Google upstream did not respond before the deadline |
+| `503` | `GOOGLE_FORM_LIST_TOKEN_NOT_CONFIGURED` | The guest-list token is not configured on the server; no upstream request is made |
+| `503` | `UPSTREAM_AUTH_NOT_CONFIGURED` | Google Apps Script reports that its guest-list authentication is not configured |
+| `504` | `UPSTREAM_TIMEOUT` | The Google guest-list branch did not respond before the deadline |
+| `500` | `IMAGE_STORAGE_ERROR` | A direct avatar or transformer-photo upload could not write the image to the persistent upload volume |
+
+In guest synchronization, `IMAGE_STORAGE_ERROR` is an internal guest-row diagnostic only. The enclosing synchronization normally returns HTTP `200` and increments `imageFailedCount`; the value is never returned as an HTTP error envelope.
+
+### 14.1 Internal guest `imageErrorCode` values
+
+The following values are stored internally in `guest_visits.imageErrorCode`. They are **not** HTTP API envelope error codes and are never returned by the guest list, sync summary, or image endpoint. A per-image relay failure is isolated from the guest-list synchronization: the enclosing sync normally returns HTTP `200` with a successful summary, `imageFailedCount` for a failed image, or `imageDeferredCount` for an image deferred by the aggregate budget.
+
+The stable Apps Script relay-error mapping is:
+
+| Relay response `error` | Internal `imageErrorCode` |
+|---|---|
+| `UNAUTHORIZED` | `IMAGE_RELAY_UNAUTHORIZED` |
+| `INVALID_FILE_ID` | `INVALID_IMAGE_REFERENCE` |
+| `FILE_NOT_FOUND` | `IMAGE_FILE_NOT_FOUND` |
+| `UNSUPPORTED_IMAGE_TYPE` | `IMAGE_RELAY_INVALID_IMAGE` |
+| `IMAGE_SIZE_INVALID` | `IMAGE_RELAY_INVALID_IMAGE` |
+| `IMAGE_UNAVAILABLE` | `IMAGE_RELAY_ERROR` |
+| `IMAGE_RELAY_NOT_CONFIGURED` | `IMAGE_RELAY_NOT_CONFIGURED` |
+| Any other structured relay error | `IMAGE_RELAY_ERROR` |
+
+Backend-observed image conditions use the same internal namespace:
+
+| Internal condition | Internal `imageErrorCode` | Summary effect |
+|---|---|---|
+| Missing backend relay token | `IMAGE_RELAY_NOT_CONFIGURED` | `imageFailedCount` |
+| Invalid upstream Drive file identifier | `INVALID_IMAGE_REFERENCE` | `imageFailedCount` |
+| Malformed, oversized, unsupported, or signature-mismatched relay payload | `INVALID_IMAGE_RESPONSE` | `imageFailedCount` |
+| Relay unreachable or otherwise unsuccessful | `IMAGE_RELAY_ERROR` | `imageFailedCount` |
+| Local upload-volume write failed | `IMAGE_STORAGE_ERROR` | `imageFailedCount` |
+| Per-image timeout before the aggregate image window is exhausted | `IMAGE_RELAY_TIMEOUT` | `imageFailedCount` |
+| 50-attempt or 30-second aggregate image budget exhausted | `IMAGE_SYNC_DEFERRED` | `imageDeferredCount` |
+
+The internal value is diagnostic state only. It is not an API error envelope, and exposing it to the browser is prohibited.
 
 ## 15. Exports
 
@@ -886,11 +1039,11 @@ All export endpoints require `admin` or `superadmin`.
 
 ### 15.3 Customer export
 
-The customer export includes `customerId`, `name`, `tariff`, raw `power`, integer `powerVa`, `address`, `feeder`, and `status`.
+The customer export includes `customerId`, `name`, `tariff`, raw `power`, integer `powerVa`, `address`, `feeder`, `status`, and `jenis`. The shared row ceiling is 150,000 (raised from 100,000 to fit the full prabayar + pascabayar population); exceeding it returns `422` without a partial file.
 
 ### 15.4 Guest export
 
-The guest export includes guest name, phone, customer ID, purpose, source timestamp when present, raw source timestamp, source, and synchronization time. A missing source date is not replaced with the synchronization time.
+The guest export includes guest name, officer name, phone, customer ID, purpose, source timestamp when present, raw source timestamp, source, and synchronization time. A missing source date is not replaced with the synchronization time.
 
 ## 16. Import sequence
 

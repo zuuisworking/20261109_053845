@@ -137,6 +137,9 @@ image must be updated before the next rollout.
 | `RELEASE_MANIFEST_SIGNING_KEY_B64` | The base64 encoded signing key. **Required**: the publish job refuses to create an unsigned release manifest, so a rollout is impossible without it. |
 | `RELEASE_MANIFEST_PUBLIC_KEY_B64` | The base64 encoded public key. **Required**: the deploy job refuses to roll out without it, always sets `REQUIRE_RELEASE_MANIFEST_SIGNATURE=true`, and therefore fails on an unsigned, missing, or tampered manifest. |
 | `RELEASE_CONTROLS_TOKEN` | A token with repository administration access; the `release-controls` CI job uses it to read the environment, the rulesets, the branch protection, and the variable inventory |
+| `GOOGLE_FORM_APPS_SCRIPT_URL` | The stable `https://script.google.com/macros/s/<deployment-id>/exec` URL of the protected Apps Script deployment; never store the ephemeral `script.googleusercontent.com/macros/echo` redirect URL |
+| `GOOGLE_FORM_LIST_TOKEN` | **Required** canonical guest-list token, at least 32 characters. It must equal the Apps Script Script Property `GOOGLE_FORM_LIST_TOKEN` and the effective deployment-host token. |
+| `GOOGLE_FORM_IMAGE_RELAY_TOKEN` | Optional canonical guest-photo relay token, at least 32 characters and different from the list token. When present, it must equal the Apps Script Script Property `GOOGLE_FORM_IMAGE_RELAY_TOKEN` and the effective deployment-host token. When absent, the protected Apps Script relay branch must report `IMAGE_RELAY_NOT_CONFIGURED`. |
 
 There is **no CSRF secret** to provision. Per ADR-0005 the API runtime does not
 read one: every session receives an independent random CSRF token whose
@@ -163,18 +166,23 @@ GH_TOKEN=<administration token> \
 | 2.1 | Docker Engine and the Compose plugin | `docker compose version` must succeed | The preflight runs `docker compose config` |
 | 2.2 | A dedicated deployment user | Not `root`; owns `<deploy-path>` | Operator |
 | 2.3 | The deployment path | `<deploy-path>` contains `docker-compose.prod.yml`, `Caddyfile`, `.env`, `mongo/init/`, and `scripts/` | The deploy workflow copies the files |
-| 2.4 | The environment file | `<deploy-path>/.env`, mode `600`, populated from `deploy/.env.production.example` | The preflight reads the variables |
+| 2.4 | The environment file | `<deploy-path>/.env`, mode `600`, populated from `deploy/production.env.example` | The preflight reads the variables |
 | 2.4.1 | The host environment file names the approved images | `<deploy-path>/.env` defines `MONGO_IMAGE` and `CADDY_IMAGE` with the same approved digests as the repository variables | `scripts/verify-host-image-set.sh` compares the effective Compose image set with the approved digests before the rollout and refuses a difference |
 | 2.4.2 | The release environment file | `<deploy-path>/.release.env` is written by the deploy workflow with `BACKEND_IMAGE`, `FRONTEND_IMAGE`, `MONGO_IMAGE`, `CADDY_IMAGE`, and `SOURCE_SHA` | `scripts/prepare-release-env.sh --verify` refuses a reference that does not declare the complete four-image set |
 | 2.4.3 | The rollback reference | `<deploy-path>/rollback/<sha>.env` holds the complete four-image set of the previous release; the initial installation is recorded as `<deploy-path>/rollback/<sha>.no-previous-release` | The deploy workflow verifies the reference before the rollout and refuses a rollout without one |
 | 2.4.4 | No ambient image variables on the host | The deployment user's shell profile does not export `BACKEND_IMAGE`, `FRONTEND_IMAGE`, `MONGO_IMAGE`, or `CADDY_IMAGE` | Docker Compose gives the process environment a higher precedence than an `--env-file` value. The check and the rollout both remove those variables, so an exported variable can neither pass the check nor change what is deployed. |
+| 2.4.5 | Canonical Google Form token source | The host `.env` configures exactly one source per token. File-backed mode uses `GOOGLE_FORM_LIST_TOKEN_FILE=/run/secrets/<file-name>` and, when enabled, `GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE=/run/secrets/<file-name>`; the matching host files are mode `600` under `<deploy-path>/secrets/`. Inline and file-backed values must never both be set for the same token. | The runtime rejects both forms together, the release validator requires the canonical `/run/secrets/<file-name>` form, and `scripts/verify-google-form-token-binding.sh` compares the resolved host value with the GitHub-secret digest. |
+| 2.4.6 | One canonical token value across all three control points | The value resolved on the deployment host must equal the `GOOGLE_FORM_LIST_TOKEN` GitHub secret and the Apps Script Script Property of the same name; the optional relay value must satisfy the same rule across the host, GitHub, and `GOOGLE_FORM_IMAGE_RELAY_TOKEN` Script Property. | The protected Apps Script smoke check proves the GitHub-secret value against the deployment, and the deployment-host binding check proves the host value against the GitHub-secret digest. Neither check prints a token or digest. |
 | 2.5 | The host key | `ssh-keyscan -p <port> <host>` reviewed by an operator and stored in the `VPS_SSH_HOST_KEY` secret | `StrictHostKeyChecking=yes` fails on a mismatch |
 | 2.6 | The firewall | Only 80 and 443 are reachable from the internet; 27017 is not published | Operator |
 | 2.7 | The DNS record | `PUBLIC_HOST` resolves to the host | The TLS smoke check fails otherwise |
 | 2.8 | Disk space | Room for the images, the volumes, and the local backups | Operator |
 | 2.9 | A backup target | An encrypted, access-controlled, off-host location | **Not verifiable by the repository.** See the backup runbook. |
 | 2.10 | A backup schedule | A `cron` or systemd timer that runs `scripts/backup-mongodb.sh` | **Not verifiable by the repository.** |
+| 2.10.1 | An `uploads_data` backup schedule | A separate scheduled snapshot of the private upload volume, copied to the approved off-host target | **Not implemented or verifiable by the repository.** The MongoDB backup script does not cover image bytes; production guest/transformer/avatar image release remains NO-GO until this is established. |
 | 2.11 | A restore rehearsal schedule | A periodic isolated rehearsal that proves a backup can be restored | **Not verifiable by the repository.** |
+| 2.11.1 | An `uploads_data` restore rehearsal | A periodic isolated upload-volume restore that reconciles the approved file count/bytes without logging image names | **Not implemented or verifiable by the repository.** Required before production guest/transformer/avatar image release. |
+| 2.11.2 | Uploaded-file retention approval | Separate approved retention periods and deletion/audit ownership for live avatar/transformer/guest files and their backup copies | **Not verifiable by the repository.** The repository does not infer a legal period or delete live guest photos. |
 
 ### 2.12 Host preparation, step by step
 
@@ -185,11 +193,24 @@ sudo install -d -o sigapdeploy -g sigapdeploy -m 750 /opt/sigap
 sudo install -d -o sigapdeploy -g sigapdeploy -m 750 /opt/sigap/mongo/init
 sudo install -d -o sigapdeploy -g sigapdeploy -m 750 /opt/sigap/scripts/lib
 
-# 2. Create the environment file from the template.
+# 2. Create the environment file and the canonical Google Form secret files.
+sudo install -d -m 700 -o sigapdeploy -g sigapdeploy /opt/sigap/secrets
+sudo install -m 600 -o sigapdeploy -g sigapdeploy /dev/null \
+  /opt/sigap/secrets/google-form-list-token
+sudo -u sigapdeploy sh -c \
+  'openssl rand -base64 48 > /opt/sigap/secrets/google-form-list-token'
 sudo install -m 600 -o sigapdeploy -g sigapdeploy /dev/null /opt/sigap/.env
 sudo -u sigapdeploy nano /opt/sigap/.env
-#   Fill in every value from deploy/.env.production.example.
-#   Generate the secrets with: openssl rand -base64 48
+#   Fill in every value from deploy/production.env.example.
+#   Keep GOOGLE_FORM_LIST_TOKEN empty and set
+#   GOOGLE_FORM_LIST_TOKEN_FILE=/run/secrets/google-form-list-token.
+#   The relay token is optional: leave both relay variables empty to disable
+#   the relay, or create /opt/sigap/secrets/google-form-image-relay-token with
+#   mode 600 and set only
+#   GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE=/run/secrets/google-form-image-relay-token.
+#   Provision the exact same trimmed list/relay values as the corresponding
+#   GitHub secrets and Apps Script Script Properties without printing them.
+#   Generate other secrets with: openssl rand -base64 48
 #   MONGO_IMAGE and CADDY_IMAGE must be the approved digests, and they must
 #   match the repository variables of the same name; the rollout refuses a
 #   host image set that differs from the approved one.

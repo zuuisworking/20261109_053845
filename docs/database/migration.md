@@ -1,7 +1,9 @@
 # Implemented Data Migration Strategy — SIGAP ULP Labuhan
 
-**Status:** Repository migration implementation and isolated rehearsal evidence as of 27 November 2026. The procedures below are implemented; the production migration itself remains unapproved and unperformed by this documentation work.  
-**Release status:** **NO-GO** until a production-target dry run is reviewed/approved, transformer identity is canonical and uniquely indexed, and the seven unresolved names are resolved or explicitly excluded.  
+**Status:** Repository migration implementation and isolated rehearsal evidence as of 27 November 2026. The procedures below are implemented; the production migration itself remains unapproved and unperformed by this documentation work.
+
+**Release status:** **NO-GO** until a production-target dry run is reviewed/approved, transformer identity is canonical and uniquely indexed, and the seven unresolved names are resolved or explicitly excluded.
+
 **Contracts:** [implemented schema](schema.md), [import decision](../decisions/ADR-0006-import-preview-and-upsert.md), [data authority decision](../decisions/ADR-0003-mongodb-data-modeling.md), [implementation plan](../implementation-plan.md#4-data-migration-strategy).
 
 ## 1. Source boundary and verified profiles
@@ -68,7 +70,7 @@ flowchart TD
 3. Validate the header `id_pelanggan;nama;tarif;daya;alamat` and exactly five parsed fields per data row.
 4. Validate `customerId` as exactly 12 ASCII digits and store it as a string with leading zeros.
 5. Preserve raw power text in `powerRaw` and derive `powerVa` as a nonnegative integer using the explicit Indonesian thousands rule.
-6. Keep missing tariff, power, or address as `null`.
+6. Keep missing tariff or power as `null`. Trim the address and remove its trailing `RT/RW` block before persistence; the protected source file remains unchanged.
 7. Compare every customer ID and normalized field with the XLSX. Any unexplained difference blocks the migration.
 8. Upsert by unique `customerId`.
 
@@ -82,7 +84,7 @@ The CSV and XLSX are alternate representations of one population, not separate i
 | Name | Exact equality after representation-preserving trimming |
 | Tariff | Exact equality after case-preserving trimming |
 | Power | Exact source representation and integer VA agree after the declared normalization |
-| Address | Exact equality after representation-preserving trimming; internal semicolons preserved |
+| Address | Exact equality after representation-preserving trimming; internal semicolons preserved. The shared `RT/RW` suffix is removed only after source equivalence is established. |
 | Row count | Both populations contain 68,742 rows |
 
 A missing row, extra row, duplicate ID, or field difference is a blocking mismatch report. The migration never chooses the XLSX value merely because the CSV row was rejected.
@@ -147,11 +149,14 @@ flowchart TD
 |---|---|---|
 | `npm run migrate:trafo` | Dry run | Transformer CSV validation/plan |
 | `npm run migrate:customers` | Dry run | Customer CSV/XLSX reconciliation/plan |
+| `npm run migrate:customer-addresses` | Dry run | Existing customer address cleanup (trailing `RT/RW` block and house-number marker); updates only `address` on explicit apply |
+| `npm run migrate:customer-categories` | Dry run | Imports pascabayar customers from `DATA PASKABAYAR.xlsx` and backfills `jenis` (Prabayar/Pascabayar); updates only the new pascabayar rows and the `jenis` field on explicit apply |
+| `npm run migrate:guest-images` | Dry run | Converts the legacy single guest photo (`imageMetadata` + `sourceImageId`) into the new `images` array for multi-photo guests; updates only `images` and removes the legacy fields on explicit apply |
 | `npm run migrate:measurements` | Dry run | HTML name/period reconciliation/plan |
 | `npm run migrate:all` | Dry run | Ordered aggregate plan with no writes |
 | `npm run migrate:transformer-name-keys` | Dry run | Deployed transformer identity/index analysis |
 
-Database-changing scripts require explicit `--apply`. They support source-path overrides, an optional per-stage `--limit` for rehearsal, and an atomic JSON `--report` written outside `.temp/`.
+Database-changing scripts require explicit `--apply`. They support source-path overrides, an optional per-stage `--limit` for rehearsal, and an atomic JSON `--report` written outside `.temp/`. The npm migration aliases intentionally remain dry-run; after reviewing the customer-address report, apply it with `node backend/src/database/migrateCustomerAddresses.js --apply`.
 
 A dry-run report records:
 
@@ -170,6 +175,8 @@ A dry-run report records:
 |---|---|---|
 | Transformer | `nameKey` | Reapply updates the same record; no duplicate canonical name |
 | Customer | `customerId` | Reapply updates the same record; no duplicate ID |
+| Customer address cleanup | Customer `_id` | Removes only the trailing `RT/RW` block and house-number marker; a second run finds no matching address |
+| Customer categories / pascabayar | `customerId` | Reapply skips already-present IDs (including the small prabayar/pascabayar overlap) and only backfills `jenis` where missing; no duplicate customer |
 | Measurement | `(transformerId, period)` | Reapply updates the current period document |
 | Alias | `aliasKey` | Approved mapping is reused or conflicts explicitly |
 
@@ -216,6 +223,7 @@ After an approved apply, re-read MongoDB and verify:
 | Customer count | 68,742 canonical records after the approved customer migration |
 | Customer key uniqueness | 68,742 unique 12-digit string `customerId` values |
 | Customer power | Raw representation and scaled integer agree for every valid row |
+| Customer address | No stored customer address contains the trailing `RT/RW` block after the approved cleanup |
 | CSV/XLSX | No unexplained population or field difference |
 | HTML source population | 53 names / 106 period objects |
 | Eligible measurement population | 46 reconciled names / 92 period records unless approved aliases extend it |
@@ -296,4 +304,4 @@ The migration implementation passes only when it demonstrates:
 10. A backup/restore and migration rollback rehearsal.
 11. Proof that `.temp/sigap/` remains unchanged.
 
-Items 1–8 and the repository's identity behavior have isolated evidence. Production-target rehearsal/approval, a production-approved backup/restore rehearsal, and the seven unresolved aliases remain open release gates.
+Items 1–8 and the repository's identity behavior have isolated evidence. Production-target rehearsal/approval, a production-approved MongoDB backup/restore rehearsal, the separate `uploads_data` image-volume backup/restore/retention decision, and the seven unresolved aliases remain open release gates.

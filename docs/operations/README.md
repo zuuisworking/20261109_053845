@@ -10,7 +10,7 @@ responsibilities.
 | [Deployment reality](deployment-reality.md) | The topology and endpoints that actually exist today |
 | [Production release](production-release.md) | The release gates, the pipeline, and the evidence record |
 | [Image approval](image-approval.md) | Digest pinning, SBOM/provenance retention, scan exceptions |
-| [Backup and restore](backup-restore.md) | Backup, restore rehearsal, reconciliation, and external gates |
+| [Backup and restore](backup-restore.md) | MongoDB backup/restore plus the separate private upload-volume backup, rehearsal, and retention gate |
 | [Rollback runbook](rollback-runbook.md) | Rollback reference, triggers, and procedure |
 | [Operator setup checklist](operator-setup-checklist.md) | The remote GitHub and host configuration that this repository cannot create |
 

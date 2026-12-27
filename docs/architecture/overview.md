@@ -1,7 +1,7 @@
 # Implemented System Architecture — SIGAP ULP Labuhan
 
-**Architecture status:** Repository implementation as reconciled on 27 November 2026. It describes the backend, frontend, persistence, and integration boundaries implemented in this working tree. It does not claim production approval, a production migration, a successful deployment, or successful operation of an external service.  
-**Release status:** **NO-GO** until transformer identity migration is rehearsed and approved, the seven unresolved HTML names are resolved, and the remaining deployment/external gates in the [implementation plan](../implementation-plan.md) are closed.  
+**Architecture status:** Repository implementation as reconciled on 16 December 2026, including the separate customer/guest pages and persistent avatar, transformer-photo, and guest-photo storage. It describes the backend, frontend, persistence, and integration boundaries implemented in this working tree. It does not claim production approval, a production migration, a successful deployment, or successful operation of an external service.
+**Release status:** **NO-GO** until the transformer identity migration and unresolved aliases are approved, a protected Google Apps Script deployment and real synthetic photo smoke test pass, the separate `uploads_data` backup/restore/retention plan is approved, and the remaining deployment/external gates in the [implementation plan](../implementation-plan.md) are closed.
 **Contracts:** [API contract](../api/overview.md), [implemented schema](../database/schema.md), [migration guide](../database/migration.md), [Phase 0 audit](../audit/phase-0-audit.md).
 
 ## 1. Architecture truthfulness rule
@@ -11,7 +11,7 @@ The Phase 0 audit remains the historical record of the pre-implementation defect
 | Label | Meaning |
 |---|---|
 | **Implemented** | Present in the current backend/frontend/schema code and covered by the repository test/gate commands |
-| **Verified evidence** | Observed in an isolated test database, dry run, or static gate on 27 November 2026 |
+| **Verified evidence** | Observed in an isolated test database, dry run, browser run, or static gate in the dated evidence records; the 27 November results remain explicitly historical |
 | **External gate** | Requires an environment, approval, credential, alias, or operation that the repository cannot prove by itself |
 | **Not claimed** | Production approval, successful external synchronization, production migration, production image publication, or successful production deployment |
 
@@ -32,13 +32,16 @@ flowchart TB
     subgraph Private["Application host / private Docker network"]
         API["Node.js / Express REST API\n/api/v1"]
         Static["Static frontend host\nBuilt SPA assets"]
-        Mongo[("MongoDB\nCanonical collections")]
+        Mongo[("MongoDB\nCanonical collections and image metadata")]
         Stage[("GridFS import_staging\n24-hour job artifacts")]
+        Uploads[("uploads_data\nPrivate avatar/transformer/guest files")]
     end
 
     subgraph External["External services"]
         OSM["OpenStreetMap tile service"]
-        GAS["Google Apps Script web app\nGuest source"]
+        Form["Google Form\nGuest submissions and photo upload"]
+        GAS["Google Apps Script web app\nToken-protected list/relay"]
+        Drive[("Private Google Drive folder\nUploaded guest photos")]
     end
 
     Admin -->|"HTTPS"| DNS
@@ -47,18 +50,23 @@ flowchart TB
     Proxy -->|"/api/v1"| API
     API -->|"Mongoose / internal network"| Mongo
     API -->|"Staged import source and diff"| Stage
+    API -->|"Validated private image bytes"| Uploads
     Browser -->|"HTTPS tile requests"| OSM
-    API -->|"Server-only bounded HTTPS fetch"| GAS
+    Form -->|"Guest records and uploaded photo"| GAS
+    GAS -->|"Copy upload into private folder"| Drive
+    API -->|"Server-only bounded HTTPS list/relay"| GAS
+    API -->|"Authenticated private image response"| Browser
 ```
 
 Trust-boundary rules:
 
-1. The browser is untrusted. It receives no MongoDB credential, session-token hash, CSRF hash, Google endpoint, or Google credential.
+1. The browser is untrusted. It receives no MongoDB credential, session-token hash, CSRF hash, Google endpoint, Google list/relay token, upstream file id, or image filesystem path.
 2. The session token is an opaque cookie value. The browser may read only the independent CSRF cookie needed for unsafe requests.
-3. The canonical MongoDB collections are the runtime authority for persisted application data.
+3. The canonical MongoDB collections are the runtime authority for persisted application data and bounded image metadata. Image binaries live only on the persistent upload volume and are served through authenticated endpoints.
 4. `.temp/sigap/` is a read-only evidence source outside the runtime data path. Migration tooling reads it; the application and tests never write there.
-5. The external Google service is untrusted input. Every record is validated before insertion and no fallback record is synthesized.
-6. The reverse proxy/container topology is designed so MongoDB is not published to the host or public network. The disposable local image build and Compose runtime health check passed; production image publication/deployment evidence remains open.
+5. The external Google service is untrusted input. Every record and relayed image is validated before insertion/storage, redirects are narrowly constrained, and no fallback record is synthesized.
+6. The repository contains no public guest-photo sharing fallback. The real Drive folder/file permissions and the protected Apps Script deployment remain operator-owned external gates.
+7. The reverse proxy/container topology is designed so MongoDB is not published to the host or public network. A disposable local image build and Compose runtime health check passed at the historical 27 November checkpoint; the 16 December expansion tree was not rerun with Docker or Trivy, and production image publication/deployment evidence remains open.
 
 ## 3. Implemented container and module architecture
 
@@ -78,8 +86,9 @@ flowchart LR
 
     subgraph Persistence["Persistence"]
         Models["Mongoose models\nstrict schemas and validators"]
-        Mongo[("MongoDB\ncanonical collections and indexes")]
+        Mongo[("MongoDB\ncanonical collections, indexes, image metadata")]
         Files["GridFS bucket\nimport_staging"]
+        Images[("uploads_data\nprivate image bytes")]
     end
 
     SPA --> HTTP
@@ -90,6 +99,7 @@ flowchart LR
     Domain --> Models
     Models --> Mongo
     Domain --> Files
+    Domain --> Images
 ```
 
 The repository uses route → controller → service → Mongoose model boundaries. A separate repository layer is not required and is not presented as implemented. Shared validation, error, name-key, GeoJSON, and electrical-calculation utilities remain framework-independent.
@@ -116,9 +126,16 @@ flowchart TD
     Commit --> Jobs
     Commit --> Canonical
 
-    GAS["Google Apps Script"] -->|"Backend fetch only"| Sync["Guest synchronization service"]
+    Operator -->|"Upload avatar or transformer photo"| ImageWrite["Validated image service"]
+    ImageWrite -->|"Private bytes and random filename"| UploadFiles[("uploads_data")]
+    ImageWrite -->|"Metadata only"| Canonical
+
+    GAS["Google Apps Script"] -->|"Token-protected list"| Sync["Guest synchronization service"]
     Sync -->|"Validate and deduplicate"| Guests
-    Sync -->|"Summary only"| Operator
+    GAS -->|"Token-protected photo relay"| Relay["Bounded image relay"]
+    Relay -->|"Validate MIME, signature, and size"| UploadFiles
+    Relay -->|"Metadata only"| Guests
+    Sync -->|"Insertion/duplicate/rejection and image counts"| Operator
 ```
 
 ## 5. Component responsibilities and current state
@@ -131,10 +148,12 @@ flowchart TD
 | Transformer domain | Canonical `name`/`nameKey`, full-replacement writes, nullable provenance, GeoJSON, period-aware list/detail/map/anomaly queries | Production startup verifies canonical identity and the unique index before accepting traffic |
 | Measurement domain | One current WBP/LWBP document per transformer/period; manual `PUT` replacement | `POST` is deliberately `405`; omitted date/time/branches are not fabricated |
 | Customer domain | 12-digit string identity, raw/scaled power, search, pagination, full-replacement writes | CSV/XLSX ground-truth reconciliation completed in an isolated migration dry run |
-| Guest integration | Backend-only fetch, strict per-record validation, versioned fingerprint idempotency, no fallback rows | The real Apps Script contract/credential and successful external smoke test remain unresolved |
+| Guest integration | Backend-only list fetch, strict per-record validation, versioned fingerprint idempotency, separate token-protected photo relay, per-image failure isolation/retry, no fallback rows | The real protected Apps Script deployment, Script Properties, Drive permissions, and successful synthetic photo smoke test remain unresolved |
+| Customer/guest separation | Separate operator pages and server-side pagination/search; customer CRUD/import/export; guest synchronization/export remain read-only for guest records | Covered by backend/frontend integration and authenticated desktop/mobile layout evidence |
+| Image storage | Shared persistent storage for avatar, transformer, and guest photos; MIME/signature/size validation; random filenames; replace/delete lifecycle; MongoDB metadata only | Repository tests cover the lifecycle and normalized local-write failures; real upload-volume backup/restore/retention remains open |
 | Import/export | Persisted preview/job/issues, owner/token/hash binding, lease, conflict detection, bounded commit, complete bounded exports | 100,000-row and 64 MiB export ceilings, capped concurrent exports; CSV uses semicolons, UTF-8 BOM, and spreadsheet-safe output |
-| Database | Mongoose models, unique business keys, TTL session/import metadata, GridFS staging | Implemented field/index details are normative in the [schema](../database/schema.md) |
-| Deployment | Docker/Compose/Nginx artifacts and release-control scripts exist in the working tree | Disposable local image build/runtime health passed; production image scan/publication and deployment remain open |
+| Database | Mongoose models, unique business keys, TTL session/import metadata, GridFS staging, bounded image metadata | Implemented field/index details are normative in the [schema](../database/schema.md) |
+| Deployment | Docker/Compose/Nginx artifacts, persistent `uploads_data`, and release-control scripts exist in the working tree | Historical disposable image build/runtime health passed; the expansion tree was not rerun with Docker/Trivy, and production image scan/publication/deployment remain open |
 
 ## 6. Cross-component contracts
 
@@ -202,10 +221,10 @@ flowchart TD
 | Security | Opaque revocable sessions, session-bound CSRF, exact-origin/CORS checks, rate limit, upload/body limits, safe error redaction | Approved production configuration, scan results, and operational review |
 | Data integrity | Canonical keys, unique indexes, full-replacement writes, source hashes, provenance, owner-bound import jobs | Approved migration rehearsal and alias resolution |
 | Performance | Database-side pagination and bounded search; no browser-side load of the full customer/transformer population | Representative production-like latency/query-plan evidence |
-| Reliability | Bounded upstream calls, import leases, idempotent upserts, TTL metadata, health/readiness | Backup/restore and production topology rehearsal |
-| Usability | PLN visual identity, dashboard/table/map workflows, period controls, accessible controls | Final visual/e2e evidence review against the supported states |
+| Reliability | Bounded upstream calls, import leases, idempotent upserts, isolated per-image retry, TTL metadata, health/readiness | MongoDB and upload-volume backup/restore plus production topology rehearsal |
+| Usability | PLN visual identity, responsive dashboard/table/map workflows, period controls, accessible controls | Final visual/e2e evidence review against the supported states |
 | Maintainability | Explicit API/schema/migration contracts and static contract/ground-truth gates | Keep API, schema, migration, ADR, and frontend types synchronized |
-| Privacy | Role checks, PII-aware responses/log policy, server-only Google endpoint, explicit export controls | Approved PII retention/export/audit policy |
+| Privacy | Role checks, PII-aware responses/log policy, server-only Google endpoint/tokens, private local image storage, explicit export controls | Approved PII retention/export/audit policy and live Drive/upload-volume ownership/retention evidence |
 
 ## 8. Release blockers and evidence boundary
 
@@ -213,9 +232,10 @@ The repository is not release-ready while any of the following remains unresolve
 
 1. The production transformer `nameKey` migration has not been approved and rehearsed against the target volume.
 2. The seven unresolved HTML names/14 period objects still require approved aliases or an explicit exclusion decision.
-3. The production Google Apps Script contract, URL/deployment identity, credential strategy, and non-production smoke test require owner approval.
-4. Production domain, DNS, firewall/TLS, MongoDB topology, backup/restore target, PII policy, and supported version matrix remain operational decisions.
-5. The disposable local Docker image build and runtime health check passed, but approved production image digests/scans and a production-like deployment/rehearsal record are still required.
+3. The canonical Apps Script has separate list/relay token branches in the repository, but the protected deployment, Script Properties, live token enforcement, real private-Drive behavior, and a real synthetic list/photo smoke test require operator action.
+4. The `uploads_data` volume containing private avatar, transformer-photo, and guest-photo bytes needs a separately approved encrypted backup, isolated restore rehearsal, off-host copy, and live-file/backup retention decision. MongoDB-only backup tooling does not close this gate.
+5. Production domain, DNS, firewall/TLS, MongoDB topology, backup/restore target, PII policy, and supported version matrix remain operational decisions.
+6. A disposable local Docker image build and runtime health check passed at the historical 27 November checkpoint, but the 16 December expansion tree was not rerun with Docker or Trivy. Approved production image digests/scans and a production-like deployment/rehearsal record are still required.
 
 The current documentation and test evidence do not convert any of these blockers into a completed production operation.
 

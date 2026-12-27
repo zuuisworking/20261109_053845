@@ -23,8 +23,8 @@ These requirements distinguish implemented repository controls from production e
 - **NFR-14**: MongoDB shall not be exposed to the public network in the approved deployment topology.
 - **NFR-15**: Production shall not start with a default administrator password, reusable secret, or predictable secret fallback.
 - **NFR-16**: Dependency/container/secret scan results shall be release evidence; a critical/high finding shall block release unless an approved, dated exception exists.
-- **NFR-17**: The Google endpoint and credential shall remain server-side, and the outbound request shall use HTTPS, host/path validation, bounded redirects, a timeout, and a response-size limit.
-- **NFR-18**: The Google request-authentication strategy is not implemented and remains a production release gate.
+- **NFR-17**: The Google endpoint and branch credentials shall remain server-side. The list and photo-relay requests shall use HTTPS, host/path validation, bounded redirects, a timeout, and a response-size limit.
+- **NFR-18**: The repository implements separate server-only Google branch tokens: `GOOGLE_FORM_LIST_TOKEN` and `GOOGLE_FORM_IMAGE_RELAY_TOKEN` must each contain at least 32 characters when configured, must be independent values, and must never enter frontend code, browser storage, API responses, or normal logs. Production startup requires the list token; the photo-relay token is conditional and may remain absent when the photo relay is not enabled. The runtime and Compose contract support inline or file-backed variants (`*_FILE`), with exactly one source selected per token. This repository control is implemented, but operator approval, Script Property provisioning, protected deployment publication, and real synthetic enforcement/smoke evidence for the actual Google account remain open release gates.
 
 ## 3. Reliability and data integrity
 
@@ -37,13 +37,13 @@ These requirements distinguish implemented repository controls from production e
 - **NFR-25**: Export shall not silently truncate; a result above the maximum shall produce an explicit error and no partial file.
 - **NFR-26**: Google synchronization shall fail closed and shall not insert fallback/static records.
 - **NFR-27**: Sessions and import jobs shall have server-side expiry/revocation and TTL cleanup. TTL deletion is asynchronous and shall not replace the authorization check.
-- **NFR-28**: Backup and restore shall be rehearsed in an isolated environment. Production migration shall have an approved snapshot and rollback procedure.
+- **NFR-28**: Backup and restore shall be rehearsed in an isolated environment. Production migration shall have an approved MongoDB snapshot and rollback procedure; private image bytes require the separate upload-volume evidence in NFR-49.
 - **NFR-29**: Health/readiness shall be available without disclosing a secret. The repository does not claim a complete production metrics/trace pipeline.
 
 ## 4. Privacy and auditability
 
 - **NFR-30**: Customer PII access, export, audit, and retention shall follow an approved policy before production.
-- **NFR-31**: Normal logs shall not contain raw session/CSRF tokens, passwords, MongoDB URI, Google endpoint/credential, upstream bodies, or unnecessary PII.
+- **NFR-31**: Normal logs shall not contain raw session/CSRF tokens, passwords, MongoDB URI, Google endpoint, Google list/relay token or file-backed token content, upstream bodies, or unnecessary PII.
 - **NFR-32**: `X-Request-ID` shall connect responses and internal handling without exposing internal exception details.
 - **NFR-33**: Import actor, source hash, diff summary, commit result, and alias approval shall be auditable.
 - **NFR-34**: Source visit time, source date/time, and server processing/synchronization time shall remain distinguishable.
@@ -66,7 +66,11 @@ These requirements distinguish implemented repository controls from production e
 - **NFR-45**: CI shall run relevant lint, typecheck, unit, integration, contract, build, end-to-end/visual, security, license, and ground-truth gates and retain evidence.
 - **NFR-46**: Transformer identity shall be enforced consistently by migration, import matching, model hooks, and the production startup gate.
 - **NFR-47**: A duplicate canonical transformer key shall abort without merging or deleting records; canonical migration/import matching shall use the same `nameKey` rule.
+- **NFR-48**: Guest, transformer, and avatar image binaries shall live on the persistent upload volume, not in MongoDB. The browser shall receive no public Drive link or upstream file id; guest images shall be served only from the local copy through the authenticated administrator endpoint. The repository design avoids requesting public Drive sharing, but the real target-account sharing state remains unverified until operator inspection.
+- **NFR-49**: MongoDB backup success shall not be represented as image-volume backup success. Before production guest/transformer/avatar images are released, the `uploads_data` volume shall have an approved consistent backup, isolated restore rehearsal, encrypted off-host copy, and explicit live-file/backup retention decision.
 
 ## 7. Current evidence boundary
 
-The 27 November 2026 repository evidence covers unit/integration/script/frontend tests, typecheck, build, API-contract, security/license, action-pin, actionlint, shell-syntax, Gitleaks, Trivy filesystem and container-image, Mermaid-parse, Markdown-link, and ground-truth checks. Playwright end-to-end/visual evidence covers desktop/mobile Chromium in an isolated database. The disposable local Docker image build, Compose runtime health check, and scoped MongoDB backup/restore identity smoke rehearsal passed on the current tree. Production migration, a production-approved backup/restore rehearsal, external Google smoke testing, production image publication, and deployment remain open.
+The 16 December 2026 SIGAP-expansion evidence record in the [testing strategy](../testing/strategy.md#115-sigap-expansion-validation--16-december-2026) supersedes the earlier test counts for the expanded repository surface. The 27 November 2026 results remain historical evidence: they covered unit/integration/script/frontend tests, typecheck, build, API-contract, security/license, action-pin, actionlint, shell-syntax, Gitleaks, Trivy filesystem and container-image, Mermaid-parse, Markdown-link, and ground-truth checks, plus desktop/mobile Chromium in an isolated database and a disposable local Docker/Compose runtime check.
+
+Those repository results do not prove production migration, a production-approved MongoDB backup/restore rehearsal, an approved `uploads_data` image-volume backup/restore/retention plan, operator approval and Script Property provisioning for Google Apps Script, protected deployment publication, real synthetic Google/Drive enforcement, production image publication, or deployment.

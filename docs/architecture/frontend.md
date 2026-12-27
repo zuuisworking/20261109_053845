@@ -1,6 +1,6 @@
 # Implemented Frontend Architecture — SIGAP ULP Labuhan
 
-**Status:** Repository frontend implementation as reconciled on 27 November 2026. It describes the current React/Vite/TypeScript behavior and does not claim an approved production release or an unconditional pixel-identical match to the supplied HTML.  
+**Status:** Repository frontend implementation as reconciled on 16 December 2026. It describes the current React/Vite/TypeScript behavior and does not claim an approved production release or an unconditional pixel-identical match to the supplied HTML.
 **Contracts:** [API contract](../api/overview.md), [system architecture](overview.md), [ADR-0001](../decisions/ADR-0001-react-vite-frontend.md).
 
 ## 1. Implemented stack and boundaries
@@ -41,7 +41,8 @@ flowchart TB
     subgraph Views["Operational views"]
         OverviewView["Dashboard view\nperiod summary, anomalies, map"]
         TransformerView["Transformer management\nfilter, table, pagination"]
-        CustomerView["Customer and guest views\nserver pagination"]
+        CustomerView["Data Pelanggan\nCRUD, search, pagination, import/export"]
+        GuestView["Daftar Tamu\nread-only sync, server pagination, export"]
         ImportView["Import preview/commit modal"]
         ExportView["Export modal"]
     end
@@ -63,11 +64,14 @@ flowchart TB
     DashboardLayout --> OverviewView
     DashboardLayout --> TransformerView
     DashboardLayout --> CustomerView
+    DashboardLayout --> GuestView
     DashboardLayout --> ImportView
     DashboardLayout --> ExportView
     DashboardLayout --> Profile
     Views --> Components
+    CustomerView --> UI
     CustomerView --> Form
+    GuestView --> UI
     ImportView --> Form
     TransformerView --> Map
     OverviewView --> Map
@@ -96,7 +100,7 @@ sequenceDiagram
 - Components do not construct undocumented URLs or response shapes.
 - The API client owns URL/query/body serialization, credentials, CSRF attachment, response parsing, error normalization, and file downloads.
 - Feature views own query and interaction state.
-- List requests use server-side pagination. The browser does not fetch all 1,238 transformers or 68,742 customers to filter locally.
+- List requests use server-side pagination. The browser does not fetch all 1,238 transformers, the 68,742-customer population, or the full guest population to filter locally.
 - Search inputs are debounced. Feature requests use `AbortController` and an active-response guard so an obsolete response does not replace a newer view.
 
 ## 4. Authentication and CSRF client flow
@@ -218,10 +222,12 @@ flowchart TD
 
 ### 8.2 Forms
 
-- Transformer create/update requires an operator-entered name and sends nullable feeder, capacity text/numeric kVA, brand, grounding, GeoJSON location, and raw coordinate text independently.
+- Transformer create/update requires an operator-entered name and sends nullable feeder, capacity text/numeric kVA, brand, grounding, GeoJSON location, and raw coordinate text independently. The dialog follows the supplied ground truth and does not show `brand`/`grounding` inputs; on edit their existing values are sent back unchanged so a `PUT` does not clear them.
 - Transformer `PUT` is a full replacement; the form must not rely on omitted fields preserving old values.
-- Manual measurement writes require explicit R/S/T voltage and R/S/T/N incoming values for the selected period.
-- Measurement date is `YYYY-MM-DD`, time is `HH:mm`, and both remain empty/null unless entered.
+- The **Beban RST** dialog follows `#modal-beban-trafo` in the supplied ground truth: WBP/LWBP comparison cards, four incoming metric cards, phase bars with an automatic recommendation, the PLN measurement table, and one inline manual form (period, date, grounding, R/S/T/N currents, R/S/T voltages). Loading and unbalance are recomputed from the incoming currents with the PLN formula also used by the backend (`nominalA = kVA × 1000 / (√3 × 400)`).
+- Manual measurement writes require explicit R/S/T voltage and R/S/T/N incoming values for the selected period. Existing branches are displayed read-only and sent back unchanged so the replacement `PUT` does not drop them. An unmeasured period starts from the ground-truth defaults (0 A, 220 V, today's date).
+- Measurement date is `YYYY-MM-DD`, time is `HH:mm`, and both remain empty/null unless entered. The dialog does not expose a time field; it re-sends the stored time so editing the currents does not clear it.
+- Grounding is edited inside the measurement form (`Ada`/`Putus`). The transformer `PUT` runs only when the selected grounding differs from the stored value, and `brand` is always sent unchanged.
 - The display preserves the strict analysis thresholds and null behavior documented in the [API contract](../api/overview.md#72-analysis-rules).
 
 ## 9. Leaflet and GeoJSON behavior
@@ -241,14 +247,41 @@ flowchart TD
 
 ## 10. Customer, guest, import, and export behavior
 
-| View | Implemented behavior |
+### 10.1 Separate customer and guest pages
+
+Customer master records and Google Form guest visits are separate populations. The frontend renders them on separate routes/pages rather than combining them in one table.
+
+| Page/action | Implemented behavior |
 |---|---|
-| Customer | Preserve `customerId` as a string, show raw `power` and integer `powerVa`, use server search/pagination, show nullable source fields without invented values |
-| Guest | Display source date separately from sync time, show the rejected/duplicate summary, and request synchronization only through the backend |
-| Import preview | Upload the selected transformer/customer file, show total/valid/insert/update/unchanged/rejected counts and inline issues, retain the job/token, and require explicit commit |
-| Import commit | Bind commit to job ID and one-time preview token; show the persisted result and refresh affected views |
-| Export | Select CSV/XLSX and applicable filters, download the server file, and surface server errors instead of saving an error response as a data file |
-| Guest sync payload | Send only `{}`; the browser has no Apps Script URL field |
+| **Data Pelanggan** | Lists the customer population with server-side pagination and bounded search by customer ID, name, and address. It exposes create, edit, and delete actions; deletion remains `superadmin`-only. It also exposes the customer import and export controls. |
+| **Daftar Tamu** | Renders a read-only guest table (No, Waktu Kunjungan, Nama Tamu, Nama Petugas, No. HP, ID Pelanggan, Keperluan/Keluhan, Foto Dokumentasi) with server-side search and pagination. It has no guest create, edit, delete, or import action. It may export the guest dataset because export does not mutate guest records. |
+| Guest sync | The operator starts a manual backend synchronization; the browser sends only `{}`. It has no Apps Script URL field, token field, embedded Form URL, or direct Drive access. |
+| Import preview | Uploads a transformer or customer file, shows total/valid/insert/update/unchanged/rejected counts and inline issues, retains the job/token, and requires an explicit commit. |
+| Import commit | Binds the commit to the job ID and one-time preview token, shows the persisted result, and refreshes affected views. |
+| Export | Selects transformer, customer, or guest data plus CSV/XLSX and applicable filters, downloads the server file, and surfaces server errors instead of saving an error response as a data file. |
+
+The dashboard keeps **Total Pelanggan** and **Daftar Tamu** as separate counts and navigation targets. A customer search never filters the guest table, and a guest synchronization never creates or edits a customer record.
+
+### 10.2 Profile avatar and transformer-photo lifecycle
+
+- The profile modal uploads one optional avatar through the dedicated multipart endpoint. A successful replacement updates the protected avatar URL; the browser never reads or constructs a filesystem path.
+- Transformer create/edit forms submit the canonical JSON record first and then use the dedicated multipart photo endpoint when a photo was selected. A photo-upload failure after a successful record save is reported as an error without discarding the saved transformer or misrepresenting the photo as stored.
+- Transformer detail supports one replaceable photo: selecting a new file calls the upload/replace endpoint, and the delete action removes the stored photo only after explicit confirmation. JSON transformer updates neither create nor remove a photo.
+- The frontend applies the shared JPEG/PNG/WebP and size limits, reports validation failures, and resets transient file state when a dialog closes or changes selection.
+
+### 10.3 Guest `Foto Dokumentasi` column
+
+The `Foto Dokumentasi` column renders the canonical `imageStatus` and stored-copy state without exposing an internal error code or a Drive reference:
+
+- `available` with a stored copy: show a thumbnail button; selecting it opens the private preview dialog and loads the bytes from `GET /api/v1/guests/:id/image`;
+- `failed`: show **Gagal Diambil**, so an operator can distinguish a failed relay/storage attempt from an absent photo; and
+- `none`: show **Belum Ada Foto**.
+
+The guest API exposes only the relative protected image URL and status. The upstream Drive file id, relay token, filesystem path, and internal `imageErrorCode` remain absent from browser-visible data.
+
+### 10.4 Guest synchronization summary
+
+After a manual synchronization, the **Daftar Tamu** page renders the backend summary as an operator-visible panel. It separates record outcomes (records fetched, inserted, duplicate, and rejected) from photo outcomes (photo attempts, stored copies, failures, unchanged skips, and budget deferrals). A failed or deferred photo count includes a retry notice. The typed client accepts only the documented summary fields, so an unexpected internal `imageErrorCode` is discarded and is never rendered.
 
 ## 11. Visual, accessibility, and resilience baseline
 
@@ -257,7 +290,7 @@ The supplied static HTML remains the visual/terminology reference. The implement
 - Plus Jakarta Sans;
 - the PLN blue/dark-blue/teal/yellow/red palette;
 - responsive sidebar/header and the supplied login assets;
-- dashboard cards, transformer/customer tables, filters, WBP/LWBP controls, modals, and notifications.
+- dashboard cards, separate transformer, customer, and guest tables, filters, WBP/LWBP controls, modals, and notifications.
 
 The acceptance statement is preservation of the supported states with documented visual evidence, not an unsupported claim that every rendered pixel is identical. The implemented UI also provides keyboard-operable dashboard cards, visible focus/pressed/disabled states, accessible form labels, modal accessibility handling, and distinct loading/empty/error states.
 

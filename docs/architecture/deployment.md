@@ -1,9 +1,11 @@
 # Target Deployment and CI Architecture — SIGAP ULP Labuhan
 
-**Reconciliation note (27 November 2026):** The current working tree contains Dockerfiles, Compose/Caddy deployment artifacts, CI/release-control workflows, and backup/restore tooling. The disposable local backend/frontend image build and Compose runtime health check passed on the current tree; no production deployment is claimed. The Phase 0 target/status wording below is retained as historical baseline, so rows marked “To implement” describe that baseline rather than the current artifact inventory. Current status and gates are normative in [ADR-0008](../decisions/ADR-0008-docker-compose-vps-deployment.md) and the [implementation plan](../implementation-plan.md).
+**Reconciliation note (16 December 2026):** The current working tree contains Dockerfiles, Compose/Caddy deployment artifacts, CI/release-control workflows, persistent private-image storage, and backup/restore tooling. A disposable local backend/frontend image build and Compose runtime health check passed at the historical 27 November 2026 checkpoint; the 16 December expansion tree was not rerun with Docker or Trivy, and no production deployment is claimed. The Phase 0 target/status wording below is retained as historical baseline, so rows marked “To implement” describe that baseline rather than the current artifact inventory. Current status and gates are normative in [ADR-0008](../decisions/ADR-0008-docker-compose-vps-deployment.md) and the [implementation plan](../implementation-plan.md).
 
-**Status:** Required deployment target. The Phase 0 baseline reported Docker and Docker Compose CLIs but an inactive Docker daemon, and no Dockerfile, Compose file, or GitHub Actions workflow was found in the repository at that point. This document therefore specifies work to implement, not automation that already exists.  
-**Decision:** [ADR-0008](../decisions/ADR-0008-docker-compose-vps-deployment.md)  
+**Status:** Required deployment target. The Phase 0 baseline reported Docker and Docker Compose CLIs but an inactive Docker daemon, and no Dockerfile, Compose file, or GitHub Actions workflow was found in the repository at that point. This document therefore specifies work to implement, not automation that already exists.
+
+**Decision:** [ADR-0008](../decisions/ADR-0008-docker-compose-vps-deployment.md)
+
 **Release gates:** [implementation plan](../implementation-plan.md#6-deployment-and-rollback-gates).
 
 ## 1. Deployment assumptions and unresolved inputs
@@ -34,20 +36,21 @@ flowchart TB
 
         subgraph PrivateNetwork["sigap_internal network"]
             API -->|"MongoDB protocol"| Mongo[("MongoDB container\nNo published port")]
-            API --> Stage[("Import staging volume\nShort-lived")]
+            API --> Uploads[("uploads_data\nPrivate image objects")]
         end
 
         subgraph PersistentVolumes["Persistent host volumes"]
             Data[("mongo_data")]
-            StageData[("uploads_data\nIf explicitly approved")]
+            UploadsData[("uploads_data\nAvatar, transformer, guest images")]
         end
 
         Mongo --> Data
-        Stage --> StageData
+        Uploads --> UploadsData
     end
 
     Monitor["Metrics/log collector"] -.-> API
-    Backup["Encrypted backup target"] -.-> Data
+    Backup["Encrypted MongoDB backup target"] -.-> Data
+    UploadBackup["Approved encrypted image-volume backup"] -.-> UploadsData
 ```
 
 ### 2.1 Network rules
@@ -64,7 +67,7 @@ flowchart TB
 |---|---|---|
 | `mongo_data` | Canonical MongoDB data | Persistent; included in backup/restore policy |
 | Import staging | Short-lived staged import source/diff artifacts | Expiry sweep; TTL metadata fallback; not a source archive |
-| Optional uploads | Approved avatar/upload objects only | Separate retention/backup decision |
+| `uploads_data` | Approved avatar, transformer-photo, and guest-photo objects only | Persistent; private; requires a separately approved upload-volume backup, restore rehearsal, and live-file retention policy |
 | Export scratch | Short-lived generated export files in the container temp directory | Removed when the transfer ends; peak usage is bounded by `EXPORT_MAX_BYTES` × `EXPORT_MAX_CONCURRENT` |
 | TLS/certificates | Managed proxy certificates | Renewed by approved certificate process; never in an image |
 
@@ -184,6 +187,11 @@ Configuration validation fails closed in production:
 - Development examples are not accepted as production values.
 - There is no default session secret, JWT secret, administrator password, Google credential, or database credential.
 - Secret values are redacted from startup errors and health responses.
+- Google Form list/relay tokens accept exactly one inline or file-backed source
+  per token. Production file-backed paths are canonical
+  `/run/secrets/<file-name>` values, the host directory is mounted read-only,
+  and the resolved host value must match the GitHub secret and Apps Script
+  Script Property without being printed.
 
 ## 7. Health, readiness, and monitoring
 
@@ -202,19 +210,31 @@ Monitoring platform and retention are operational decisions and are not implied 
 
 ```mermaid
 flowchart LR
-    Mongo[("mongo_data")] --> Snapshot["Encrypted backup"]
+    Mongo[("mongo_data")] --> Snapshot["Encrypted MongoDB backup"]
     Snapshot --> Storage[("Approved backup target")]
     Storage --> Restore["Isolated restore rehearsal"]
     Restore --> Verify["Count/key/data integrity checks"]
     Verify --> Release["Restore evidence authorizes release"]
+
+    Uploads[("uploads_data")] --> ImageSnapshot["Approved encrypted image-volume snapshot"]
+    ImageSnapshot --> ImageStorage[("Off-host image backup target")]
+    ImageStorage --> ImageRestore["Isolated image-volume restore rehearsal"]
+    ImageRestore --> ImageVerify["File count/byte reconciliation"]
+    ImageVerify --> ImageRelease["Separate image-release evidence"]
 ```
 
 - Backup runs on an approved schedule and before migration.
 - Backup storage is separate from the production host and access-controlled.
 - A backup is not accepted as valid until an isolated restore succeeds and reconciliation checks pass.
-- The backup scope includes canonical collections and any separately approved uploaded files.
+- The MongoDB backup scope includes canonical collections only. Uploaded image files are a separate backup scope.
+- `scripts/backup-mongodb.sh` covers MongoDB collections only. It does **not**
+  back up the `uploads_data` volume that contains avatar, transformer-photo,
+  and guest-photo bytes. Production release remains blocked until an approved
+  upload-volume backup, isolated restore rehearsal, off-host copy, and
+  live-file/backup retention decision cover that volume.
 - Import staging and transient sessions are not assumed to require long-term backup.
-- Backup retention and recovery objectives remain UD-04.
+- Backup retention and recovery objectives remain UD-04; the upload-volume
+  privacy/retention decision is an additional release blocker.
 
 ## 9. Rollback design
 
@@ -239,10 +259,11 @@ stateDiagram-v2
 
 1. Keep the previous frontend/backend image digests and configuration available through the rollback window.
 2. If the old application is incompatible with the new schema/data, restore the verified pre-release database snapshot.
-3. Do not use a destructive down-migration unless it is separately implemented, tested, and approved.
-4. A corrected forward release is acceptable when it is safer than restoring data and the schema remains backward compatible.
-5. After rollback, verify database counts/keys, login, API health, read-only dashboard behavior, and import-job state before normal traffic resumes.
-6. Rollback never modifies `.temp/sigap/`.
+3. Restore private image bytes only through the separately approved `uploads_data` break-glass procedure when the image volume itself is damaged or inconsistent; an application-image rollback never overwrites that volume.
+4. Do not use a destructive down-migration unless it is separately implemented, tested, and approved.
+5. A corrected forward release is acceptable when it is safer than restoring data and the schema remains backward compatible.
+6. After rollback, verify database counts/keys, login, API health, read-only dashboard behavior, and import-job state before normal traffic resumes.
+7. Rollback never modifies `.temp/sigap/`.
 
 ## 10. Mandatory release checklist
 
@@ -254,7 +275,8 @@ stateDiagram-v2
 - [ ] MongoDB is not publicly reachable.
 - [ ] Production secrets are injected and validated without fallback.
 - [ ] Migration dry-run matches the reviewed counts/diff.
-- [ ] Backup and isolated restore rehearsal succeed.
+- [ ] MongoDB backup and isolated restore rehearsal succeed.
+- [ ] When production images are enabled, the separate `uploads_data` snapshot, isolated image-volume restore rehearsal, encrypted off-host copy, and approved live-file/backup retention decision exist.
 - [ ] Previous release artifacts and rollback procedure are available.
 
 ### 10.2 After deployment
@@ -269,5 +291,5 @@ stateDiagram-v2
 
 - A successful container image build has not been demonstrated in the Phase 0 baseline because the local Docker daemon was unavailable.
 - No repository Docker/Compose configuration or CI workflow existed in the Phase 0 baseline; this document does not claim otherwise.
-- Production domain, DNS, VPS, firewall, TLS, MongoDB topology, backup, and restore target are unresolved.
+- Production domain, DNS, VPS, firewall, TLS, MongoDB topology, MongoDB backup/restore target, and the separate private upload-volume backup/restore/retention plan are unresolved.
 - A green pipeline, deployment, or rollback rehearsal is required before the corresponding gate can pass.

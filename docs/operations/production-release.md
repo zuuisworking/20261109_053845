@@ -249,11 +249,31 @@ a tag deployment actually exists for a tag.
    `MONGO_IMAGE`, and `CADDY_IMAGE` from its own environment before it asks
    Compose. An image variable in the host shell profile therefore cannot
    override the approved references.
-8. `docker compose pull` and `docker compose up -d --wait --remove-orphans`
-   run with the pinned image references. The rollout removes the same four
-   image variables from the ambient environment first, so it resolves exactly
-   the image set that the check verified a moment earlier.
-9. The smoke checks run:
+8. **The protected Google Apps Script deployment is verified.**
+   `scripts/verify-google-form-deployment.js` proves that the published
+   deployment rejects an unauthenticated guest-list request, accepts the
+   canonical GitHub list token and returns a top-level JSON array, and either
+   protects the photo relay with the separate canonical token or consistently
+   reports that the relay is disabled. The check prints no guest payload,
+   token, upstream file id, or image bytes.
+9. **The canonical Google Form token binding is checked on the host.**
+   `scripts/verify-google-form-token-binding.sh` resolves the effective
+   deployment-host token sources (inline or the canonical
+   `/run/secrets/<file-name>` file variant) and compares them with the
+   GitHub-secret fingerprints. The list token is mandatory; the relay token
+   is enabled only when the canonical release supplies it. The check rejects
+   simultaneous inline/file configuration, a missing or weak token, and a
+   host value that differs from the GitHub secret. It prints no token or
+   fingerprint.
+10. `docker compose pull` and `docker compose up -d --wait --remove-orphans`
+    run with the pinned image references. The rollout removes the same four
+    image variables from the ambient environment first, so it resolves exactly
+    the image set that the check verified a moment earlier.
+11. The smoke checks run:
+   - the protected Apps Script check has already proved that an unauthenticated
+     guest-list request is rejected, the canonical list token returns a
+     top-level JSON array, and the relay branch is either token-protected or
+     consistently disabled;
    - `GET <PUBLIC_APP_URL>/api/ready` must return `"status":"ok"` — this is
      the release signal, because it proves that the backend is up **and** that
      MongoDB is reachable;
@@ -301,6 +321,7 @@ gate**. It approves a release, so it fails closed on:
 | Required values | Any of the 18 required variables is empty |
 | Image digests | A reference is not `<expected repository>@sha256:<64 lowercase hex>`; a mutable tag; `sha256:not-a-digest` |
 | Secrets | A secret is shorter than 32 characters or still contains a placeholder such as `replace_with`, `example`, or `change_me` |
+| Google Form tokens | The list token is missing, a token is configured inline and through `*_FILE` together, a file-backed path is not `/run/secrets/<file-name>`, the optional relay token is too weak, or the two tokens are equal |
 | Public URL | `PUBLIC_APP_URL` is not HTTPS, or its host differs from `PUBLIC_HOST`, or `PUBLIC_HOST` contains a scheme, port, or path |
 | Origin allowlist | `CLIENT_URLS` does not contain `https://<PUBLIC_HOST>` |
 | Database separation | `MONGO_RESTORE_DATABASE` equals `MONGO_DATABASE` |
@@ -364,7 +385,8 @@ duties.
 | Effective host image set versus the approved digests | Deployment job log (step `Verify the effective host image set against the approved digests`) |
 | Smoke check output (`/api/ready`, `/healthz`) | Deployment job log |
 | Rollback reference (`rollback/<sha>.env`) | Deployment host |
-| Backup taken before the rollout, with its checksum | Operator, see [Backup and restore](backup-restore.md) |
+| MongoDB backup taken before the rollout, with its checksum | Operator, see [Backup and restore](backup-restore.md) |
+| `uploads_data` consistent snapshot, isolated restore rehearsal, encrypted off-host copy, and approved live-file/backup retention decision (required when production images are enabled) | Operations/data-governance owners, see [Backup and restore](backup-restore.md#16-uploaded-image-bytes-are-outside-this-mongodb-backup) |
 | MongoDB role reconciliation evidence | Operator, see `deploy/mongo/README.md` |
 
 ## 6. External blockers
@@ -386,8 +408,9 @@ outside it before a production rollout:
   the public key. The deploy job always sets
   `REQUIRE_RELEASE_MANIFEST_SIGNATURE=true`, so an unsigned, missing, or
   tampered manifest fails the rollout;
-- an encrypted, off-host backup target — see
-  [Backup and restore](backup-restore.md);
+- an encrypted, off-host backup target for MongoDB and, separately, for the
+  private `uploads_data` image volume, plus the approved live-file/backup
+  retention decision — see [Backup and restore](backup-restore.md);
 - an out-of-band approver for the image digests — see
   [Image approval](image-approval.md).
 

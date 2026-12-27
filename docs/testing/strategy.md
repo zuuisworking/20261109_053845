@@ -1,7 +1,7 @@
 # Testing Strategy and Quality Gates — SIGAP ULP Labuhan
 
-**Status:** The repository test/gate matrix exists. The current evidence record was reconciled on 27 November 2026.  
-**Release status:** **NO-GO**. Repository evidence does not close production migration, alias, external-integration, backup/restore, or production image/publication/deployment gates.  
+**Status:** The repository test/gate matrix exists. The expansion evidence record was reconciled on 16 December 2026; the 27 November results are retained below as historical evidence.
+**Release status:** **NO-GO**. Repository evidence does not close production migration, alias, external-integration, MongoDB backup/restore, private upload-volume backup/restore/retention, or production image/publication/deployment gates.
 **Contracts:** [API contract](../api/overview.md), [implemented schema](../database/schema.md), [migration guide](../database/migration.md), [implementation plan](../implementation-plan.md).
 
 ## 1. Test layers
@@ -14,7 +14,7 @@ flowchart TD
     Script["Release-control script tests\nbackup/restore, manifests, bundles, security controls"]
     Frontend["Frontend unit/component tests\nAPI contracts, CSRF, forms, normalization"]
     E2E["Playwright end-to-end tests\noperator workflows in Chromium"]
-    Visual["Playwright visual tests\nsupported static-HTML reference states"]
+    Visual["Playwright visual tests\nlogin comparison + responsive layouts"]
     GroundTruth["Ground-truth verifier\ninventory and SHA-256 hashes"]
     Docker["Container validation\nimage build/runtime health"]
 
@@ -26,7 +26,7 @@ flowchart TD
 
 A lower layer must be green before its dependent higher layer is accepted. A skipped test requires an approved exception with owner and risk treatment; it is not a pass.
 
-## 2. Ground-truth-derived fixtures
+## 2. Fixture inventory
 
 Tests and migration rehearsals must not modify `.temp/sigap/`. Fixtures are created as explicitly approved test data in a temporary/test directory.
 
@@ -37,6 +37,17 @@ Tests and migration rehearsals must not modify `.temp/sigap/`. Fixtures are crea
 | Customer XLSX | 68,742 equivalent rows; numeric power agrees after declared normalization |
 | HTML measurement extract | 53 transformer names / 106 period objects; 46 reconciled names / 92 eligible period records; 7 unresolved names / 14 unresolved period records; all source dates/times null |
 | Unauthorized/negative cases | Invalid encoding, wrong headers, duplicate keys, malformed power, missing fields, invalid coordinate, expired/tampered import job |
+| Google list-token branch | Valid list token; missing/wrong token; token shorter than 32 characters; production startup without a list token; inline and file-backed list-token variants; same value rejected for the relay token |
+| Google image-relay token branch | Valid independent relay token; missing optional relay token; token shorter than 32 characters; same value rejected for the list token; inline and file-backed relay-token variants; no token value in browser/client artifacts |
+| Google redirect cases | Approved Apps Script `exec` redirect and official `script.googleusercontent.com/macros/echo` redirect with non-empty `user_content_key` and optional `lib`; exactly two redirects accepted; wrong host/path/query/port, missing/duplicate/extra key, credentials, fragment, traversal, and a third redirect rejected |
+| Relay error mapping | `UNAUTHORIZED`, `INVALID_FILE_ID`, `FILE_NOT_FOUND`, `UNSUPPORTED_IMAGE_TYPE`, `IMAGE_SIZE_INVALID`, `IMAGE_UNAVAILABLE`, `IMAGE_RELAY_NOT_CONFIGURED`, and unknown relay errors map to stable internal guest `imageErrorCode` values rather than HTTP envelope errors |
+| Avatar image fixture | JPEG/PNG/WebP declaration and signature, size, owner-only retrieval, replacement cleanup, authenticated access |
+| Transformer-photo fixture | JPEG/PNG/WebP declaration and signature, zero-byte/oversize rejection, create/replace/delete lifecycle, JSON-edit preservation, transformer-delete cleanup, and `500 IMAGE_STORAGE_ERROR` with partial-file removal |
+| Persistent guest-photo storage/access | Temporary persistent upload root; MongoDB metadata only with no image binary; random local path; authenticated `admin`/`superadmin` retrieval; unauthenticated/non-admin denial; no public Drive link or upstream file id in list/image responses |
+| Image failure isolation/retry | Relay rejection, malformed payload, invalid file reference, timeout, and storage failure keep the guest record; the next synchronization retries; failed/deferred counts and stored-copy replacement behavior are explicit |
+| Aggregate image budget | At most 50 relay attempts in one run; strict 30-second aggregate window; per-attempt timeout capped by remaining time; exhaustion produces `imageDeferredCount` and does not prevent a later synchronization from retrying |
+| Customer management/export fixture | ID/name/address search, bounded pagination/order, out-of-range page, role-restricted deletion, unsupported export format, 100,000-row ceiling, authentication denial, spreadsheet-formula neutralization, and trailing `RT/RW` removal on write/import/migration |
+| Guest officer fixture | Canonical `Nama Petugas` mapping, optional legacy value, bounded length, search/display/export, and non-duplicating update of an existing guest |
 
 Full production-sized fixtures may be optional in pull-request unit tests, but a release candidate must run the full population reconciliation in an isolated integration job.
 
@@ -78,6 +89,7 @@ Full production-sized fixtures may be optional in pull-request unit tests, but a
 - CORS allowlist and credential rejection for wildcard/unlisted origins.
 - Spreadsheet formula neutralization.
 - Error envelope redaction.
+- Separate Google list/relay token configuration: minimum length, independent values, production list-token requirement, optional relay token, and mutually exclusive inline/file-backed sources.
 
 ## 4. Backend integration coverage
 
@@ -94,8 +106,15 @@ The suite uses isolated MongoDB test databases and a test-only application confi
 | Import commit | Valid insert/update, unchanged skip, rejected-row exclusion, repeat-commit idempotency, target conflict |
 | Full customer import | CP1252/RFC 4180 parsing, every-row CSV/XLSX equivalence, 68,742 business keys |
 | Measurement migration | 53 names/106 period objects, 46 names/92 eligible records, 7 names/14 unresolved records unless aliases are approved |
-| Export | Complete customer population, UTF-8 BOM, semicolon delimiter, safe quoting, explicit 100,000-row maximum error, output-byte ceiling error, concurrent-export rejection |
-| Google sync fixture | Valid insert, duplicate skip, malformed-row rejection, no fallback insert |
+| Export | Complete customer population, UTF-8 BOM, semicolon delimiter, safe quoting/formula neutralization, explicit 100,000-row maximum error, output-byte ceiling error, concurrent-export rejection, unsupported-format and authentication denial |
+| Customer management | ID/name/address search, bounded pagination/order, out-of-range page, invalid/missing ID, admin deletion denial, and superadmin deletion |
+| Google sync fixture | Valid insert, duplicate skip, malformed-row rejection, no fallback insert, separate list/relay token requests, strict official-redirect cases, and rejected redirect destinations |
+| Google relay mapping fixture | Structured relay errors map to stable internal guest `imageErrorCode` values; internal values are absent from API responses |
+| Avatar/transformer image fixtures | Avatars and transformer photos persist on the temporary upload root with metadata only in MongoDB; owner/admin lifecycle, validation, replacement cleanup, and normalized local-write failures are covered |
+| Guest-photo persistence/access fixture | Bytes persist under the temporary upload root, MongoDB contains metadata only, and only an authenticated administrator can retrieve the local copy |
+| Guest-photo failure/retry fixture | A relay failure keeps the guest, increments `imageFailedCount`, and succeeds on the next synchronization; an exhausted aggregate budget increments `imageDeferredCount` and remains retryable |
+| Guest replacement atomicity fixture | A failed replacement retains the previous local copy; a later successful replacement commits new metadata before removing the old copy |
+| Aggregate image-budget fixture | Fifty-attempt ceiling, 30-second aggregate deadline, and remaining-time timeout cap |
 | Health/readiness | Dependency/configuration behavior with no secret disclosure |
 
 ## 5. API-contract gate
@@ -103,7 +122,7 @@ The suite uses isolated MongoDB test databases and a test-only application confi
 `npm run lint:contracts` compares the documented and implemented route inventories and the frontend client calls. The current result is:
 
 ```text
-Contract gate: 37 documented, 37 implemented, 30 client-called, 2 operational endpoint(s).
+Contract gate: 41 documented, 41 implemented, 32 client-called, 2 operational endpoint(s).
 Static API contract gate passed.
 ```
 
@@ -119,29 +138,34 @@ The frontend suite covers:
 4. transformer pagination, anomaly endpoint use, and full-replacement form payloads;
 5. manual measurement payload semantics;
 6. dashboard envelope/period behavior;
-7. customer/guest representation and server-only guest-sync payload;
-8. import preview/commit contract;
-9. export error/download behavior, including the output-byte ceiling and the concurrent-export rejection; and
-10. Leaflet popup construction without unsafe HTML interpolation.
+7. separate **Data Pelanggan** and **Daftar Tamu** navigation and representations;
+8. customer CRUD, server-side search/pagination, import, and export controls;
+9. read-only guest synchronization with the server-only `{}` payload and no guest create/edit/delete/import surface;
+10. `Foto Dokumentasi` available/failed/none states and protected local-image preview without internal error codes or Drive references;
+11. operator-visible guest synchronization insertion/duplicate/rejection and image attempt/stored/failed/skipped/deferred counts without internal image diagnostics;
+12. profile-avatar and transformer-photo upload/replace/delete lifecycle, validation, and partial-save error handling;
+13. import preview/commit contract;
+14. export success and error/download behavior, including output-byte and concurrent-export rejection surfaced without saving an error response as a data file; and
+15. Leaflet popup construction without unsafe HTML interpolation.
 
 ## 7. Playwright end-to-end and visual workflows
 
-Required release-candidate workflows:
+The release-candidate workflow inventory remains:
 
 1. Login, `/auth/me`, protected navigation, logout, and expired-session return to login.
 2. Dashboard counts, anomaly lists, and map popup/detail action.
-3. Transformer list/search/filter/detail/create/edit/delete.
+3. Transformer list/search/filter/detail/create/edit/delete and photo lifecycle.
 4. WBP/LWBP measurement entry and current-period update behavior.
-5. Customer list/search/detail/create/edit/delete with string ID preserved.
-6. Guest list and server-only sync summary/error behavior.
+5. **Data Pelanggan** list/search/detail/create/edit/delete with string ID preserved, plus the customer import/export entry points.
+6. **Daftar Tamu** list, server-only sync summary/error behavior, and the `Foto Dokumentasi` available/failed/none states; no guest mutation or import control is present.
 7. Transformer/customer import preview, issue review, commit, and expired/replayed commit behavior.
 8. Transformer/customer/guest export download and explicit limit error.
 
-E2E fixtures must be synthetic or approved test data and must not use production PII.
+E2E fixtures must be synthetic or approved test data and must not use production PII. The current repository browser evidence covers authenticated login/navigation, separate customer/guest controls, and authenticated desktop/mobile computed layout for Dashboard, Manajemen Trafo, Data Pelanggan, and Daftar Tamu. The wider workflow inventory above remains release-candidate evidence to close at the production-boundary rehearsal; it is not claimed as covered by the current narrow Playwright surface.
 
-The current rerun records **4/4 Playwright end-to-end/visual tests passed** on desktop and mobile Chromium using an isolated MongoMemoryServer database `sigap_ulp_labuhan_e2e`. The Playwright configuration/global setup assumes that isolated Mongo listener is already available on `127.0.0.1:27018`; the successful rerun supplied it explicitly before invoking Playwright and stopped it afterward. A direct invocation without that listener fails during web-server startup before a test runs. This is browser/repository evidence, not production evidence.
+The 27 November 2026 rerun recorded **4/4 Playwright end-to-end/visual tests passed** on desktop and mobile Chromium using an isolated MongoMemoryServer database `sigap_ulp_labuhan_e2e`. The Playwright configuration/global setup assumes that isolated Mongo listener is already available on `127.0.0.1:27018`; successful reruns supplied it explicitly before invoking Playwright and stopped it afterward. A direct invocation without that listener fails during web-server startup before a test runs. The reconciled 16 December 2026 evidence is recorded in section 11.5. This is browser/repository evidence, not production evidence.
 
-Visual evidence covers the supported login, dashboard, transformer, and customer/guest states. The acceptance statement is preservation of supported states with documented evidence, not an unconditional claim that every rendered pixel is identical.
+Visual evidence consists of the sanitized login comparison plus authenticated desktop/mobile captures attached by the responsive-layout test. The data-driven pages use stable computed-layout assertions for responsive padding, content edge clearance, page-wide overflow, table-container horizontal scrolling, and pagination containment; they do not have brittle pixel baselines. The acceptance statement is preservation of supported states with documented evidence, not an unconditional claim that every rendered pixel is identical.
 
 ## 8. Performance and capacity evidence
 
@@ -163,13 +187,15 @@ The non-functional latency target is a requirement, not evidence that a producti
 - Dependency, action-pin, license, exception-registry, container, and secret scans.
 - No usable default administrator credential or production secret fallback.
 - No wildcard credentialed CORS.
-- No raw session/CSRF token, password, MongoDB URI, Google endpoint, or unnecessary PII in logs/responses/snapshots.
+- No raw session/CSRF token, password, MongoDB URI, Google endpoint, Google list/relay token, or unnecessary PII in logs/responses/snapshots.
 - Upload size/content/type and request-size limits.
 - Login rate limiting and the dedicated guest-sync rate ceiling, single-flight coalescing, and retry after a failed synchronization.
+- Separate list/relay token configuration, including minimum length, independent values, production list-token requirement, optional relay token, and inline/file-backed source exclusivity.
+- Guest-photo persistence with MongoDB metadata only, authenticated administrator retrieval, no public Drive link/file id, per-image relay/local-storage failure isolation and retry, and the 50-attempt/30-second aggregate image budget.
 - Spreadsheet formula-injection protection.
 - `.temp/sigap/` unchanged after the complete test run.
 
-The current repository gates passed for the API contract, security exception registries, licenses (637 installed packages), action pins (35 uses across two workflows), and protected ground-truth hashes. The disposable local Docker image build, Compose runtime health check, Trivy filesystem scan, Trivy image scans of both application images, Gitleaks history/working-tree scans, actionlint, `bash -n`, Mermaid parsing, and Markdown link checks also passed. Production image publication, production deployment, and the remote GitHub release controls remain open.
+The 16 December expansion rerun passes the API contract, security exception registries, license, action-pin, and protected ground-truth gates. The disposable local Docker image build, Compose runtime health check, Trivy filesystem/image scans, Gitleaks history/working-tree scans, actionlint, Mermaid parsing, and Markdown link checks passed at the historical 27 November checkpoint. The expansion tree was not rerun with Docker, Trivy, Gitleaks, or `actionlint`; those results are not current-tree evidence. Production image publication, production deployment, and the remote GitHub release controls remain open.
 
 ## 10. Commands
 
@@ -200,16 +226,16 @@ npm run test:visual
 
 A command's presence in `package.json` is not proof that its tests exist or pass. The evidence table below records actual runs.
 
-## 11. Evidence record — 27 November 2026
+## 11. Evidence record — 27 November 2026, reconciled 16 December 2026
 
-### 11.1 Current rerun
+### 11.1 Historical 27 November 2026 rerun
 
-| Check | Current result | Environment/scope |
+| Check | Historical result | Historical environment/scope |
 |---|---|---|
-| Backend unit | **54/54 passed**, 9 files | Current working tree |
+| Backend unit | **54/54 passed**, 9 files | 27 November checkpoint tree |
 | Backend integration | **119/119 passed**, 12 files | Isolated MongoDB test databases |
 | Aggregate root suite | **272/272 passed**, 31 files | Final stable sequential rerun; 54 unit + 119 integration + 99 script tests |
-| Release-control script tests | **99/99 passed**, 10 files | Current isolated rerun on the final script-test surface |
+| Release-control script tests | **99/99 passed**, 10 files | 27 November checkpoint script-test surface |
 | Frontend unit/component | **39/39 passed**, 14 files | jsdom/Vitest |
 | Frontend typecheck | **Passed** | `tsc --noEmit` |
 | Frontend production build | **Passed** | Vite build; chunk-size warning only |
@@ -244,7 +270,7 @@ Before the later script-test additions changed the lint/test surface, the suppli
 - script tests **54/54 passed**; and
 - ground-truth hash verification passed.
 
-Those checkpoint results remain historical evidence. The current rerun supersedes their test counts because the script-test surface expanded: root lint passes, the isolated script suite passes **99/99**, and the aggregate suite passes **272/272 across 31 files**. The concurrent-write history above remains visible so an intermediate count is not mistaken for final evidence.
+Those checkpoint results remain historical evidence. The 16 December expansion record in section 11.5 supersedes their test counts because the test surface expanded. The concurrent-write history above remains visible so an intermediate count is not mistaken for final evidence.
 
 ### 11.3 Migration and identity rehearsal
 
@@ -259,7 +285,7 @@ These results prove isolated command behavior. They do not prove a production mi
 
 ### 11.4 Disposable container validation
 
-| Check | Current result | Environment/scope |
+| Check | 27 November result | Environment/scope |
 |---|---|---|
 | Docker daemon availability | **Available** | Docker Desktop 4.96.2 / Engine 29.9.2 on the local workstation |
 | Earlier runtime attempt | **Failed, then superseded** | The initial tree rejected `restore` as a MongoDB privilege action during MongoDB initialization; the initialization script was subsequently corrected in the working tree |
@@ -270,6 +296,54 @@ These results prove isolated command behavior. They do not prove a production mi
 | Cleanup | **Passed** | The earlier disposable project (`sigap-doc-validation-current`) and its volumes, networks, and images were removed after that check; the final `sigap-validation` stack was torn down after this rerun |
 
 This is local build/runtime/scan evidence only. It is not production image publication, production deployment, a production-approved rollback rehearsal, or approval to deploy. The production release gates in the implementation plan remain open.
+
+### 11.5 SIGAP expansion validation — 16 December 2026
+
+| Check | 16 December result | Environment/scope |
+|---|---|---|
+| Aggregate root suite | **408/408 passed**, 39 files | Current uncommitted working tree; isolated MongoDB test databases |
+| Frontend unit/component | **117/117 passed**, 27 files | jsdom/Vitest |
+| Root ESLint | **Passed** | `eslint backend/src tests scripts` |
+| API-contract gate | **Passed** | 41 documented / 41 implemented / 32 client-called / 2 operational |
+| Security exception gate | **Passed** | No expired exception |
+| License gate | **Passed** | 637 installed packages scanned |
+| Action-pin gate | **Passed** | 35 uses across two workflows, all pinned to registered SHAs |
+| Ground-truth verifier | **Passed** | Protected inventory and SHA-256 hashes |
+| Frontend typecheck/build | **Passed** | `tsc --noEmit` and Vite production build; chunk-size warning only |
+| Playwright E2E/visual | **6/6 passed**, 2 files | Desktop/mobile Chromium; isolated local database `sigap_ulp_labuhan_e2e` |
+| Visual-only Playwright rerun | **4/4 passed**, 2 files | Desktop/mobile Chromium; login comparison plus authenticated four-page responsive layout |
+| Shell/Compose/workflow syntax | **Passed** | Git Bash `bash -n`, production Compose expansion, and YAML parse of both workflows |
+| Markdown link/fence check | **Passed** | 39 files; 217 relative links resolved; all fences balanced; 69 non-empty Mermaid blocks checked structurally. The Mermaid parser was unavailable, so current Mermaid syntax parsing is not claimed. |
+| Diff hygiene | **Passed** | `git diff --check`; only the repository's pre-existing line-ending warnings were printed |
+
+This record is bound to base `HEAD` `387f2d2` plus the dirty uncommitted working
+tree described above. It is deliberately not presented as an immutable release
+revision; a production evidence record must be regenerated from the reviewed
+commit that is actually proposed for release.
+
+The first E2E invocation in this reconciliation was refused before any browser
+test because the configured default listener at `127.0.0.1:27018` was not
+running. The suite was rerun against the available local MongoDB listener and
+the isolated `_e2e` database. A later desktop visual run exposed a transient
+failure in the static reference page's Tailwind CDN load, which made the
+reference unstyled and produced a false large pixel diff. The visual test now
+waits for the known reference utility styles, image/font assets, and a bounded
+reload before capture. The first final-layout run also exposed two brittle
+application-spec locators: the mobile sidebar label is intentionally hidden,
+and the transformer heading exists in both the header and page section. The
+spec now scopes its assertions to stable page/content IDs. The settled full
+Playwright run passed **6/6**, the visual-only run passed **4/4**, and the
+authenticated layout test verified all four pages in both Chromium projects.
+The current workstation did not provide the `actionlint` binary, a running
+Docker daemon, or the Mermaid parser, so this rerun did not repeat
+`actionlint`, the disposable image build/runtime, Trivy image scans, or
+Mermaid syntax parsing; those remain historical evidence only. The available
+Markdown check resolved relative links, balanced fences, and confirmed that
+all Mermaid blocks are non-empty, but it is not a substitute for the Mermaid
+parser. This is current browser/repository evidence only. It does not publish
+a protected Apps Script deployment, prove private Drive behavior, approve
+production secrets or the upload-volume backup/retention plan, publish
+images, deploy, or approve release.
 
 ## 12. Evidence and sign-off
 

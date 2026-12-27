@@ -1,6 +1,7 @@
 # Implemented MongoDB and Mongoose Schema — SIGAP ULP Labuhan
 
-**Schema status:** Canonical description of the repository's implemented Mongoose models, reconciled on 27 November 2026. It describes repository behavior; it does not assert that a production database has been migrated, approved, or released.  
+**Schema status:** Canonical description of the repository's implemented Mongoose models, reconciled on 16 December 2026, including customer feeder data and bounded image metadata. It describes repository behavior; it does not assert that a production database has been migrated, approved, or released.
+
 **Related records:** [implementation plan](../implementation-plan.md), [API contract](../api/overview.md), [migration guide](migration.md), [Phase 0 audit](../audit/phase-0-audit.md), [ADR-0003](../decisions/ADR-0003-mongodb-data-modeling.md), [ADR-0005](../decisions/ADR-0005-secure-cookie-session-auth.md), [ADR-0006](../decisions/ADR-0006-import-preview-and-upsert.md).
 
 ## 1. Schema rules
@@ -67,14 +68,17 @@ erDiagram
         string powerRaw "nullable"
         number powerVa "nullable"
         string address "nullable"
+        string feeder "nullable"
     }
     GUEST_VISITS {
         ObjectId _id PK
         string syncFingerprint UK
         string guestName
+        string officerName "nullable"
         string phone
         string customerId "nullable"
         date timestamp "nullable"
+        string imageStatus
     }
     IMPORT_JOBS {
         ObjectId _id PK
@@ -217,6 +221,12 @@ Stores the canonical transformer master.
 | `sourceFile` | `String` | No | Maximum 255 characters; nullable |
 | `sourceRow` | `Number` | No | One-based source row; minimum 1; nullable |
 | `sourceMetadata` | `Mixed` | No | Structured provenance such as `importJobId`; nullable |
+| `imageMetadata.path` | `String` | No | Relative safe path under `transformers/`; nullable; maximum 512 characters |
+| `imageMetadata.filename` | `String` | No | Server-generated random filename; maximum 255 characters |
+| `imageMetadata.originalName` | `String` | No | Sanitized original file name; maximum 255 characters |
+| `imageMetadata.mimeType` | `String` | No | Enum `image/jpeg`, `image/png`, `image/webp` |
+| `imageMetadata.size` | `Number` | No | Minimum 1; maximum 5,242,880 bytes (5 MiB) |
+| `imageMetadata.uploadedAt` | `Date` | No | Server upload time |
 | `createdAt` | `Date` | Yes | Server-managed |
 | `updatedAt` | `Date` | Yes | Server-managed |
 
@@ -256,6 +266,15 @@ flowchart LR
 ```
 
 The canonical transformer CSV is longitude-first. HTML-only coordinate conversion is isolated from the canonical CSV adapter. Values are validated rather than silently clamped or swapped.
+
+### 6.4 Optional transformer photo
+
+`imageMetadata` describes at most one stored photo. The bytes live on the
+persistent upload volume (`UPLOAD_DIR/transformers`), never inside MongoDB.
+The `path` validator only accepts a relative path that starts with
+`transformers/` and contains no traversal segment. The photo is managed through
+the dedicated image endpoints, so a normal `PUT /transformers/:id` never adds,
+replaces, or deletes it.
 
 ## 7. `measurements`
 
@@ -300,10 +319,11 @@ Stores the canonical customer population.
 | `customerId` | `String` | Yes | Exactly 12 ASCII digits; trimmed; unique |
 | `name` | `String` | Yes | Trimmed; maximum 300 characters; not unique |
 | `tariff` | `String` | No | Trimmed; nullable; maximum 100 characters; no default tariff |
+| `jenis` | `String` | No | Enum `Prabayar`, `Pascabayar`; service category. Set explicitly on write/import or derived from `tariff` (a tariff ending in `T` is `Prabayar`); indexed; backfilled by `migrate:customer-categories` |
 | `powerRaw` | `String` | No | Canonical stored raw power text; exposed by the API as `power`; nullable; maximum 100 characters |
 | `powerVa` | `Number` | No | Nullable nonnegative safe-integer VA value |
-| `address` | `String` | No | Trimmed; nullable; maximum 1,000 characters; internal semicolons remain data |
-| `feeder` | `String` | No | Trimmed; nullable |
+| `address` | `String` | No | Trimmed; nullable; maximum 1,000 characters; trailing `RT/RW` block and trailing house-number marker (`NO` + number) removed; internal semicolons and street/blok numbers remain data |
+| `feeder` | `String` | No | Trimmed; nullable; maximum 200 characters; optional customer feeder/penyulang reference |
 | `status` | `String` | No | Trimmed; nullable |
 | `source` | `String` | No | Trimmed provenance kind; the current model does not enforce an enum |
 | `sourceFile` | `String` | No | Maximum 255 characters; nullable |
@@ -320,6 +340,7 @@ Indexes:
 | `{ name: 1 }` | Non-unique | Name lookup/order support |
 | `{ address: 1 }` | Non-unique | Address lookup support |
 | `{ feeder: 1 }` | Non-unique | Feeder filtering |
+| `{ jenis: 1 }` | Non-unique | Prabayar/Pascabayar category filtering |
 
 The model stores raw power in `powerRaw` and exposes `power` as its Mongoose alias. The API serializer emits `power` as the raw text and `powerVa` as the derived integer. The API never exposes a stored `powerRaw` field name.
 
@@ -338,10 +359,14 @@ Stores validated records received through the backend-only Google synchronizatio
 | `sourceRecordId` | `String` | No | Trimmed stable upstream identifier; nullable |
 | `syncedAt` | `Date` | No | Server synchronization time; nullable in the model and set by the sync service |
 | `guestName` | `String` | Yes | Trimmed; nonempty |
+| `officerName` | `String` | No | Trimmed; nullable; maximum 200 characters; optional for legacy responses |
 | `phone` | `String` | Yes | Trimmed; leading zeros are preserved |
 | `customerId` | `String` | No | Trimmed upstream customer reference; nullable |
 | `purpose` | `String` | Yes | Trimmed; nonempty |
 | `source` | `String` | Yes | Enum `google_form`, `manual`; default `google_form` |
+| `imageStatus` | `String` | Yes | Enum `none`, `available`, `failed`; default `none`; aggregate across all photos |
+| `imageErrorCode` | `String` | No | Stable upper-case failure code; nullable; maximum 100 characters; never exposed by the API |
+| `images` | `[Subdocument]` | No | Documentation photos (Google Form allows multiple files); default `[]`. Each: `path` (relative safe path under `guests/`, max 512), `filename` (max 255), `originalName` (max 255), `mimeType` (enum jpeg/png/webp), `size` (1..2,097,152), `uploadedAt` (Date), and internal `sourceFileId` (upstream Drive file id, max 512; never exposed by the API) |
 | `createdAt` | `Date` | Yes | Server-managed |
 | `updatedAt` | `Date` | Yes | Server-managed |
 
@@ -352,6 +377,20 @@ Indexes:
 | `{ syncFingerprint: 1 }` | Unique | Idempotent Google synchronization |
 
 The version-2 fingerprint uses length-delimited, normalized timestamp text, guest name, and phone digits. `syncedAt` is never copied into `timestamp`.
+
+### 9.1 Optional guest photos
+
+`images` is an array describing every stored copy of the optional Google Form
+documentation photo (the Form question allows multiple files). The bytes live on
+the persistent upload volume (`UPLOAD_DIR/guests`), never inside MongoDB, and
+each entry's upstream Drive file id is kept in its internal `sourceFileId`
+(never exposed by the API). The photo fields are not part of `syncFingerprint`,
+so a guest synchronized without a photo can receive its photo later without
+being duplicated. A photo that fails to relay keeps the guest document and the
+other stored photos, and records `imageStatus: "failed"` with `imageErrorCode`
+when none could be stored; the next synchronization retries the download. A
+photo the source no longer references is removed from the volume only after the
+new `images` array is committed.
 
 ## 10. `import_jobs`
 

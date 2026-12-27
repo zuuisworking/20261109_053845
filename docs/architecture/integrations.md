@@ -1,17 +1,22 @@
 # Implemented External Integration Architecture — SIGAP ULP Labuhan
 
-**Status:** Repository integration implementation as reconciled on 27 November 2026. It describes the backend-only guest synchronization and Leaflet/OpenStreetMap behavior. It does not claim that the real Google Apps Script deployment was contacted successfully or that its production contract/credential has been approved.  
-**Decision:** [ADR-0007](../decisions/ADR-0007-google-form-sync-integration.md)  
+**Status:** Repository integration implementation as reconciled on 16 December 2026. It describes the backend-only guest synchronization, the separately token-protected guest list and photo relay, and Leaflet/OpenStreetMap behavior. The repository contains the canonical Apps Script source, the token/response contract, and the narrow redirect policy. The currently published Apps Script version remains older and unauthenticated; publishing a protected version, proving the real Google account's Drive behavior, and running a real synthetic photo smoke test remain open operator gates.
+
+**Decision:** [ADR-0007](../decisions/ADR-0007-google-form-sync-integration.md)
+
 **API contract:** [guest endpoints and error codes](../api/overview.md#10-guests-and-google-synchronization).
+
+**Apps Script source:** [integrations/google-apps-script](../../integrations/google-apps-script/README.md).
 
 ## 1. External dependencies
 
 | Dependency | Direction | Browser exposure | Current boundary |
 |---|---|---|---|
-| Google Apps Script guest source | Backend fetches Google; Google does not write MongoDB directly | None | URL comes from server configuration; the real deployment identity, payload approval, and request-authentication strategy remain unresolved |
+| Google Apps Script guest source | Backend fetches Google; Google does not write MongoDB directly | None | URL comes from server configuration; the canonical script source is in the repository, but the deployed version still has to be published and smoke-tested |
+| Google Drive private guest-photo folder | The repository Apps Script source is designed to copy a Form upload into a folder owned by the script account; the backend pulls bytes through the token-protected relay | None | The source requests no public share permission and the file id stays internal, but the actual target account's sharing state and permissions remain unverified until operator inspection |
 | OpenStreetMap tiles | Browser requests public tiles for map rendering | Tile URL only; no Google endpoint or credential | External availability and usage policy remain operational dependencies |
 
-The browser may know the OpenStreetMap tile URL required to render the map. It must not know the Google Apps Script endpoint, Google credential, MongoDB URI, or any server secret.
+The browser may know the OpenStreetMap tile URL required to render the map. It must not know the Google Apps Script endpoint, the list token, the relay token, a Google file id, the MongoDB URI, or any server secret.
 
 ## 2. Implemented Google guest synchronization
 
@@ -30,7 +35,7 @@ sequenceDiagram
     SPA->>API: POST /api/v1/guests/sync with session + CSRF + Origin
     API->>API: Authenticate and require admin/superadmin
     API->>Sync: Start bounded synchronization
-    Sync->>Client: Request configured server-only endpoint
+    Sync->>Client: Request configured server-only endpoint with list token
     Client->>GAS: HTTPS GET with bounded redirects
     alt Timeout
         GAS--xClient: No response before deadline
@@ -38,9 +43,9 @@ sequenceDiagram
         Sync-->>API: 504 UPSTREAM_TIMEOUT
         API-->>SPA: Error summary with no fallback rows
     else Invalid/unauthorized response
-        GAS-->>Client: Invalid or unsuccessful payload
-        Client-->>Sync: Invalid upstream response
-        Sync-->>API: 502 UPSTREAM_INVALID_RESPONSE
+        GAS-->>Client: Invalid payload or rejected list token
+        Client-->>Sync: Invalid or unauthorized upstream response
+        Sync-->>API: 502 UPSTREAM_INVALID_RESPONSE / UPSTREAM_AUTH_FAILED
         API-->>SPA: Error summary with no fallback rows
     else Valid response
         GAS-->>Client: Bounded JSON array
@@ -56,18 +61,57 @@ sequenceDiagram
 
 The frontend sends only `{}` to the sync endpoint. Client-provided URLs are ignored. The current route requires an authenticated `admin` or `superadmin`; login and the guest-sync route each have a dedicated rate limiter, and the guest-sync route additionally coalesces concurrent requests into one active upstream fetch and database upsert.
 
+### 2.1 Guest photo relay
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Sync as Guest sync service
+    participant Client as Outbound HTTP client
+    participant GAS as Google Apps Script web app
+    participant Drive as Private Drive folder
+    participant FS as Persistent upload volume
+    participant DB as MongoDB guest_visits
+
+    Sync->>Client: Read images[].fileId from the list payload (per photo)
+    Client->>GAS: GET /exec?action=image&fileId=…&token=…
+    GAS->>GAS: Compare token with Script Property
+    GAS->>Drive: Read private file bytes
+    Drive-->>GAS: Bytes (≤ 2 MiB)
+    GAS-->>Client: JSON {mimeType, size, base64}
+    Client-->>Sync: Bounded base64 payload
+    Sync->>Sync: Validate MIME, signature, and size
+    Sync->>FS: Write random filename under storage/uploads/guests
+    Sync->>DB: Store imageMetadata + imageStatus=available
+    Note over FS,DB: The previous file is removed only after the new metadata is stored
+```
+
+The relay branch is a separate response from the list branch so the guest list
+payload stays small. Each branch has its own shared token, and the repository
+script compares both tokens through fixed-size SHA-256 digests before serving
+the Form or Drive data. The tokens are never returned to the caller. The
+backend stores the bytes locally; the browser only ever loads
+`GET /api/v1/guests/:id/image`, which requires an authenticated `admin` or
+`superadmin` session. This is the implemented repository privacy path. The
+actual Drive folder and file permissions on the target Google account still
+require operator verification.
+
 ## 3. Configuration and outbound boundary
 
 | Setting/behavior | Current implementation |
 |---|---|
-| Google Apps Script URL | Backend runtime environment variable `GOOGLE_FORM_APPS_SCRIPT_URL`; never bundled or returned |
-| Request authentication | No request credential is currently sent by the implementation; the production Apps Script contract/authentication strategy is unresolved |
-| URL validation | HTTPS only; no embedded credentials; standard HTTPS port; approved host/path shape; no localhost/demo fallback |
-| Host allowlist | Server-side service allowlist; the current configuration resolves to `script.google.com` by default |
-| Redirects | At most two; each destination is revalidated against HTTPS/host/path rules |
-| Timeout | 10 seconds |
-| Maximum response | 5 MiB, checked from `Content-Length` and while streaming |
+| Google Apps Script URL | Backend runtime environment variable `GOOGLE_FORM_APPS_SCRIPT_URL`; never bundled or returned; only the stable `https://script.google.com/macros/s/<deployment-id>/exec` shape is accepted |
+| Guest-list token | Backend runtime environment variable `GOOGLE_FORM_LIST_TOKEN` or file-backed `GOOGLE_FORM_LIST_TOKEN_FILE` (exactly one); the same value is stored as the Apps Script Script Property `GOOGLE_FORM_LIST_TOKEN`; at least 32 characters, independent from the relay token, never bundled, returned, or logged; production startup requires it |
+| Guest-photo relay token | Backend runtime environment variable `GOOGLE_FORM_IMAGE_RELAY_TOKEN` or file-backed `GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE` (exactly one); the same value is stored as the Apps Script Script Property `GOOGLE_FORM_IMAGE_RELAY_TOKEN`; at least 32 characters when configured, independent from the list token, never bundled, returned, or logged; conditional/optional when the photo relay is not enabled |
+| URL validation | HTTPS only; no embedded credentials; standard HTTPS port; approved host/path shape; no query, fragment, or traversal segment on the configured URL; no localhost/demo fallback |
+| Initial host allowlist | Exactly `script.google.com` with path `/macros/(s/)?<deployment-id>/exec` |
+| Redirect policy | At most two redirects; every destination must be either the approved Apps Script `exec` path on `script.google.com` or exactly `https://script.googleusercontent.com/macros/echo` on port 443 with a non-empty `user_content_key` query parameter (an optional `lib` parameter is tolerated), and without credentials, fragment, duplicate key, extra query key, or traversal segment |
+| Timeout | 10 seconds for the list request and at most 10 seconds for each relay request; one synchronization run processes at most 50 relay attempts within a strict 30-second image window, and every relay timeout is capped by the remaining window |
+| Maximum response | 5 MiB for the list response, 4 MiB for the base64 relay response; both are checked from `Content-Length` and while streaming |
+| Stored photo size | 2 MiB per guest photo, 5 MiB per transformer photo, 2 MiB per avatar |
 | OpenStreetMap tile URL | Frontend public runtime/build configuration; contains no secret |
+
+The runtime accepts one inline or one file-backed source per token and rejects both forms together. The Compose contract forwards both `*_FILE` variables and mounts the operator-managed secrets directory read-only under `/run/secrets`; production still requires one list-token source and permits the relay-token source to remain absent.
 
 There is no `localhost`/development fallback, demo endpoint, hard-coded public script URL, or static guest seed in the production path.
 
@@ -76,17 +120,24 @@ There is no `localhost`/development fallback, demo endpoint, hard-coded public s
 The implemented upstream envelope is a JSON array. Each object is validated independently:
 
 1. The response must be valid JSON and the top-level value must be an array.
-2. Accepted source-key aliases are checked for timestamp, source ID, guest name, phone, customer ID, and purpose.
+2. Accepted source-key aliases are checked for timestamp, source ID, guest name, officer name, phone, customer ID, and purpose.
 3. Guest name is required, trimmed, and at most 200 characters.
-4. Phone is required and must contain 9–15 digits after non-digit characters are removed. The original string is preserved, so leading zeros are not lost.
-5. Purpose is required, trimmed, and at most 1,000 characters.
-6. Customer ID is optional and bounded to 64 characters; it is never invented.
-7. Source timestamp text is bounded to 100 characters. A parseable value becomes `timestamp`; an unparseable value leaves `timestamp: null` and preserves `timestampRaw`.
-8. Source record ID is optional and preserved when supplied.
-9. Unknown fields are ignored rather than becoming canonical columns.
-10. Malformed records are counted/reported and are never replaced with a placeholder.
+4. Officer name is optional for legacy responses, trimmed, and at most 200 characters. A non-empty upstream value updates an existing visit without changing its fingerprint.
+5. Phone is required and must contain 9–15 digits after non-digit characters are removed. The original string is preserved, so leading zeros are not lost.
+6. Purpose is required, trimmed, and at most 1,000 characters.
+7. Customer ID is optional and bounded to 64 characters; it is never invented.
+8. Source timestamp text is bounded to 100 characters. A parseable value becomes `timestamp`; an unparseable value leaves `timestamp: null` and preserves `timestampRaw`.
+9. Source record ID is optional and preserved when supplied.
+10. Unknown fields are ignored rather than becoming canonical columns.
+11. Malformed records are counted/reported and are never replaced with a placeholder.
+12. Optional photo fields (`imageStatus`, the `images` array of `{ fileId, name, mimeType, size }`, and `imageErrorCode`) are validated separately from the visit fields. A response may carry multiple photos. They never influence `syncFingerprint`, so a photo cannot create or split a visit, and a per-photo relay/storage failure is isolated from the other photos and from the guest record.
 
-The approved production Apps Script field/deployment contract is still an external gate. The repository's tolerant key aliases are an implemented compatibility behavior, not proof that a real deployment has been contract-tested.
+The canonical Apps Script source is in
+[`integrations/google-apps-script`](../../integrations/google-apps-script/README.md).
+It returns the guest list as a top-level JSON array and keeps the photo branch
+separate. The repository's tolerant key aliases are an implemented
+compatibility behavior, not proof that a real deployment has been
+contract-tested.
 
 ## 5. Idempotency and fingerprinting
 
@@ -111,12 +162,23 @@ flowchart LR
 | Condition | HTTP/result | Data behavior |
 |---|---|---|
 | Integration configuration absent/invalid | `503 DEPENDENCY_UNAVAILABLE` | No fetch and no insert |
+| Guest-list token absent | `503 GOOGLE_FORM_LIST_TOKEN_NOT_CONFIGURED` | No fetch and no insert |
+| Upstream rejects the guest-list token | `502 UPSTREAM_AUTH_FAILED` | No fetch result is parsed and no insert |
+| Upstream list authentication is not configured | `503 UPSTREAM_AUTH_NOT_CONFIGURED` | No fetch result is parsed and no insert |
 | DNS/TLS/connect/read timeout | `504 UPSTREAM_TIMEOUT` | No partial fallback records |
 | Upstream non-success/invalid shape/body | `502 UPSTREAM_INVALID_RESPONSE` | No unvalidated record is inserted |
+| Redirect outside the official Google echo shape | `502 UPSTREAM_INVALID_RESPONSE` | No fetch of the redirected target and no insert |
 | One malformed record | `200` summary with `rejectedCount` when the enclosing array is valid | Valid records may be inserted; malformed record is not |
 | Existing fingerprint | `200` summary with duplicate counts | No duplicate insert |
+| Relay token not configured | `200` summary with `imageFailedCount` and `imageErrorCode: "IMAGE_RELAY_NOT_CONFIGURED"` | Guest record is kept; no photo is stored |
+| Photo relay unreachable, timed out, or invalid | `200` summary with `imageFailedCount` | Guest record is kept with `imageStatus: "failed"`; the next synchronization retries |
+| Local upload-volume write failed | `200` summary with `imageFailedCount` and internal `imageErrorCode: "IMAGE_STORAGE_ERROR"` | Guest record is kept; the partial file is removed best-effort; later images continue and the next synchronization retries |
+| Photo already stored and unchanged | `200` summary with `imageSkippedCount` | No relay request and no new file |
+| Relay attempt or image-time budget exhausted | `200` summary with `imageDeferredCount` | Guest record is kept with `imageStatus: "failed"` and `imageErrorCode: "IMAGE_SYNC_DEFERRED"`; the next synchronization retries |
 | MongoDB unavailable | `503 DEPENDENCY_UNAVAILABLE` | No false success summary |
 | CSRF/origin/role failure | `403 CSRF_FAILED` or `403 FORBIDDEN` | No fetch/insert |
+
+The `imageErrorCode` values named in this table are internal guest-row diagnostics, not HTTP API envelope codes. Relay and local-storage failures normally complete the enclosing list synchronization as HTTP `200` and increment `imageFailedCount`; work skipped because the aggregate image budget is exhausted increments `imageDeferredCount`.
 
 The current implementation inserts no static fallback guest.
 
@@ -144,8 +206,26 @@ flowchart LR
 3. Response size and timeout bound the upstream operation.
 4. Logs/responses contain counts and safe errors, not full guest datasets or upstream bodies.
 5. Guest/customer PII access, export, audit, and retention require the still-unapproved policy.
-6. The guest-sync route has a dedicated per-user/per-address rate limiter and single-flight coordination, so a request burst cannot multiply upstream calls or database writes. Any upstream request-authentication mechanism must still be resolved or explicitly accepted before release.
+6. The guest-sync route has a dedicated per-user/per-address rate limiter and single-flight coordination, so a request burst cannot multiply upstream calls or database writes.
+7. The repository guest-photo design avoids public sharing links: the Apps Script source requests no public permission, the relay branch requires its independent token, the backend stores a local copy, and the browser can read only that local copy through the authenticated admin endpoint. The real Drive sharing state and account-specific behavior remain unproven until an operator inspects the target folder and files and completes the synthetic smoke test.
+8. The guest-list branch also requires its own shared token, so knowing the deployment URL is not enough to read guest PII.
+9. The list token, the relay token, and the upstream file id are never serialized into an API response, a log line, or an export file.
 
 ## 9. Verification boundary
 
-Integration tests use mocked upstream payloads to prove valid insert, duplicate skip, malformed-row rejection, no fallback insert, response limits, redirect/host validation, timeout/error behavior, single-flight coalescing of concurrent requests, the dedicated rate ceiling, and retry after a failed synchronization. They do not prove that the real Apps Script deployment is reachable, approved, or compatible. A real non-production smoke test remains required after the production contract and credential strategy are approved.
+Integration tests use mocked upstream payloads to prove valid insert, duplicate
+skip, malformed-row rejection, no fallback insert, response limits,
+redirect/host validation, timeout/error behavior, single-flight coalescing of
+concurrent requests, the dedicated rate ceiling, retry after a failed
+synchronization, private guest-photo storage and retrieval, guest-photo failure
+isolation, and the transformer photo upload/replace/delete lifecycle.
+
+They do not prove that the protected Apps Script deployment is reachable,
+approved, or compatible, and they do not prove that the Google account can
+read a Form file upload into a private Drive folder. The currently published
+Apps Script version remains the older unauthenticated deployment and does not
+expose the image branch; it must not be treated as the protected contract.
+Operator approval, Script Property provisioning, publication of a protected
+deployment, inspection of the real Drive sharing state, and a real synthetic
+upload are still required before the protected list or photo path can be
+declared proven.

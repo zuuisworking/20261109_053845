@@ -13,7 +13,7 @@ For an active incident involving customer data, rotate affected credentials and 
 
 ## Handling rules
 
-- Never commit `.env`, supplied customer/transformer data, database files, avatar files, backups, or archives.
+- Never commit `.env`, supplied customer/transformer data, database files, uploaded avatar/transformer-photo/guest-photo files, backups, or archives.
 - Treat `.temp/sigap/` as read-only ground truth and do not include it in issue attachments, CI artifacts, or deployment packages.
 - Rotate `SESSION_SECRET`, the initial administrator password, and any GHCR/VPS credentials that may have been exposed. There is no CSRF secret to rotate: the API runtime does not read one — every session receives an independent random CSRF token whose SHA-256 hash is stored server-side.
 - Production sessions are opaque and revocable. Password changes invalidate existing sessions.

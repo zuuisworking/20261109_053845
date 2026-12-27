@@ -93,6 +93,31 @@ dump with a 14-day local retention and a 90-day off-host retention, but the
 actual policy must be agreed and enforced outside the repository — for
 example with a `cron` entry or a systemd timer on the host.
 
+### 1.6 Uploaded image bytes are outside this MongoDB backup
+
+`scripts/backup-mongodb.sh` backs up MongoDB collections only. It does not
+include the production `uploads_data` volume, which contains avatar bytes,
+transformer-photo bytes, and guest-photo bytes. The MongoDB manifest therefore
+proves only the database scope; it must never be presented as proof that the
+private images can be restored.
+
+The upload volume is privacy-sensitive and is a production release blocker
+until the operations/data-governance owners approve and establish all of the
+following:
+
+1. a consistent upload-volume snapshot that covers the same release window as
+   the MongoDB backup;
+2. an isolated restore rehearsal that verifies the restored file count and
+   bytes without exposing image names in logs;
+3. an encrypted, access-controlled, off-host copy of that snapshot; and
+4. explicit retention periods for both live uploaded files and their backup
+   copies, including deletion/audit responsibilities.
+
+This repository deliberately does not infer a legal retention period or delete
+live guest, transformer, or avatar photos. Until the four obligations above
+are evidenced, a release that enables production image storage remains
+**NO-GO**, even when the MongoDB backup and restore rehearsal pass.
+
 ## 2. Restore
 
 ### 2.1 The default target is isolated
@@ -245,12 +270,14 @@ repository does not own:
 | Point-in-time consistency evidence between the MongoDB volume snapshot and the logical dump | **Not implemented.** A logical dump is not a point-in-time snapshot. |
 | Automated schedule and retention enforcement | **Not implemented.** |
 | Automated restore rehearsal on a schedule | **Not implemented.** |
+| Upload-volume backup and restore (`uploads_data`) | **Not implemented by the MongoDB scripts.** A separate approved snapshot, isolated rehearsal, off-host copy, and live-file/backup retention decision are required before any production guest/transformer/avatar image release. |
 
 Until these are arranged, a backup exists only on the production host and is
 protected only by filesystem permissions. A host loss destroys every backup.
 
-**Current state (2026-11-27):** no encrypted off-host backup target, no
-schedule, and no automated/scheduled restore rehearsal has been established. A
+**Current state (reconciled 2026-12-16):** no encrypted off-host backup
+target, no schedule, no automated/scheduled restore rehearsal, and no
+approved `uploads_data` backup/restore/retention plan has been established. A
 disposable identity smoke rehearsal passed locally, but the scripts still run
 only when an operator invokes them and they only ever write to the local
 output directory. The verification of the remote controls is recorded in

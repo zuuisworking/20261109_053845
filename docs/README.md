@@ -2,9 +2,9 @@
 
 Sistem Informasi Geografis & Analisis Pembebanan Trafo — PT PLN (Persero) ULP Labuhan.
 
-This index describes the implemented repository contract as reconciled on 27 November 2026. It distinguishes repository implementation and isolated evidence from unresolved production gates.
+This index describes the implemented repository contract as reconciled on 16 December 2026. It distinguishes repository implementation and isolated evidence from unresolved production gates.
 
-> **Release status: NO-GO.** Production-target migration rehearsal/approval and the seven unresolved HTML-name aliases remain mandatory blockers. External Google synchronization, production topology/configuration, a production-approved backup/restore rehearsal, and production image scan/publication/deployment gates are also open.
+> **Release status: NO-GO.** Production-target migration rehearsal/approval and the seven unresolved HTML-name aliases remain mandatory blockers. External Google synchronization, production topology/configuration, a production-approved MongoDB backup/restore rehearsal, a separate approved `uploads_data` image-volume backup/restore/retention plan, and production image scan/publication/deployment gates are also open.
 
 ## 1. Primary navigation
 

@@ -1,11 +1,14 @@
 # Implementation and Release Plan — SIGAP ULP Labuhan
 
-**Plan status:** Repository implementation and documentation are reconciled as of 27 November 2026.  
-**Release status:** **NO-GO**.  
-**Historical baseline:** [Phase 0 audit](audit/phase-0-audit.md)  
+**Plan status:** Repository implementation and documentation are reconciled as of 16 December 2026.
+
+**Release status:** **NO-GO**.
+
+**Historical baseline:** [Phase 0 audit](audit/phase-0-audit.md)
+
 **Contracts:** [API](api/overview.md), [schema](database/schema.md), [migration](database/migration.md), [architecture](architecture/overview.md), [testing](testing/strategy.md).
 
-> **NO-GO means:** production migration rehearsal/approval and the seven unresolved HTML-name aliases are not complete. The Google Apps Script contract, production topology/configuration, a production-approved backup/restore rehearsal, and production image scan/publication/deployment evidence also remain open. No production deployment or successful external operation is claimed.
+> **NO-GO means:** production migration rehearsal/approval and the seven unresolved HTML-name aliases are not complete. The repository's Google Apps Script token/response contract is implemented, but operator approval, Script Property provisioning, protected deployment publication, and real synthetic Google/Drive verification remain open. Production topology/configuration, a production-approved MongoDB backup/restore rehearsal, a separate approved `uploads_data` image-volume backup/restore/retention plan, and production image scan/publication/deployment evidence also remain open. No production deployment or successful external operation is claimed.
 
 ## 1. Scope and non-negotiable invariants
 
@@ -36,7 +39,7 @@ Forty-six HTML names reconcile directly and yield 92 eligible period records. Se
 9. Transformer display identity is trim + NFC; business identity is NFC + trim + Unicode full case folding `nameKey`. The key is unique and used consistently by migration/import matching.
 10. Authentication uses revocable server-side opaque sessions. Unsafe methods require a session-bound CSRF token and an allowed `Origin`.
 11. Imports are fully previewed, persisted in a short-lived `ImportJob`, and committed as validated upserts. Preview state is not held only in process memory.
-12. Google synchronization is initiated only by the backend. The external URL is never returned to a browser.
+12. Google synchronization is initiated only by the backend. The external URL and the separate list/relay credentials are never returned to a browser.
 13. Exports do not silently truncate. The implemented maximum is 100,000 rows and an over-limit export fails explicitly. Exports also have a 64 MiB output-byte ceiling, are streamed from a bounded temporary file instead of being buffered in memory, and concurrent exports are capped.
 14. Documentation distinguishes implemented repository behavior, isolated evidence, and unresolved external/production gates.
 
@@ -60,7 +63,7 @@ flowchart TD
     P2 -->|"Implemented"| S2["Security/runtime foundation"]
     P3 -->|"Implemented; isolated evidence"| S3["Migration/import engine"]
     P4 -->|"Implemented"| S4["Domain APIs/frontend"]
-    P5 -->|"Implemented; external contract open"| S5["Dashboard/integrations"]
+    P5 -->|"Repository contract implemented; protected deployment/smoke open"| S5["Dashboard/integrations"]
     P6 -->|"Repository gates pass; production evidence open"| S6["NO-GO"]
     P7 -->|"Local runtime passes; production gates open"| S7["NO-GO"]
 ```
@@ -72,7 +75,7 @@ flowchart TD
 | 2 | Runtime/data/security foundation | Implemented in the working tree | Production secret/config review remains open |
 | 3 | Encoding-aware migration/import | Implemented; isolated dry-run and identity evidence exist | Production-target rehearsal/approval is open |
 | 4 | Domain APIs/frontend | Implemented in the working tree | Production smoke/performance evidence is open |
-| 5 | Dashboard, import/export, Google integration | Implemented with mocked/isolated evidence | Real Apps Script contract/smoke test is open |
+| 5 | Dashboard, import/export, Google integration | Repository token/response contract implemented with mocked/isolated evidence | Operator approval, Script Property provisioning, protected deployment publication, and real synthetic smoke evidence are open |
 | 6 | System verification | Repository test/gate matrix exists and has current evidence | Backup/restore, production threat review, and release exceptions are open |
 | 7 | Containerized deployment/control | Docker/Compose/Nginx/CI/release artifacts exist; disposable local image build/runtime health passed | Production image scan/publication, topology, and deployment evidence remain open |
 
@@ -135,20 +138,24 @@ Gate G3 remains open for production because the production-target dry run and ap
 4. The frontend API client handles envelopes, CSRF, request errors, session expiry, and file downloads.
 5. Dashboard/Leaflet use backend GeoJSON `[longitude, latitude]` points.
 6. The frontend uses `/transformers/anomalies` for anomaly views and does not filter the full transformer population in the browser.
+7. **Data Pelanggan** and **Daftar Tamu** are separate pages: customer CRUD/search/pagination/import/export is separate from read-only guest synchronization, export, and `Foto Dokumentasi` state.
 
 Gate G4 is supported by backend/frontend tests and the current Playwright evidence. Production-like performance and accessibility review remain open.
 
 ### Phase 5 — Dashboard, imports/exports, and external integration
 
-**Status:** Implemented; real external contract/smoke test open.
+**Status:** Repository contract and response handling implemented; external operator approval, protected deployment publication, and real synthetic smoke evidence remain open.
 
 1. Dashboard summary, anomaly previews, and map data use the selected period and canonical transformer population.
 2. Import preview/commit UI is bound to the persisted job and one-time token.
 3. Transformer, customer, and guest exports are complete within the 100,000-row limit; CSV uses semicolons, UTF-8 BOM, and spreadsheet-safe output.
 4. Google synchronization is server-only, bounded, strict per record, fingerprint-idempotent, and inserts no fallback rows.
 5. Sync results distinguish fetched, inserted, duplicate-skipped, and rejected records.
+6. The Apps Script list and photo-relay branches use separate server-only tokens. The runtime enforces the minimum length, independence, production-list-token requirement, optional relay token, and inline/file-backed configuration contract.
+7. The repository Apps Script source and backend implement the narrow redirect policy, private-file relay design, local-copy storage, aggregate image budget, and per-image failure isolation/retry.
+8. Guest-photo bytes stay on the persistent upload volume, while MongoDB stores metadata only and the browser receives only the protected local-copy URL.
 
-Gate G5 remains open for the real Apps Script deployment until its contract, request authentication, and non-production smoke test are approved.
+Gate G5 remains open until the integration owner approves the response/deployment contract, provisions both Script Properties as applicable, publishes a protected deployment version, verifies real-account authentication enforcement and Drive permissions, and records a real synthetic list/photo smoke result. The repository implementation alone does not close that gate.
 
 ### Phase 6 — System verification and release readiness
 
@@ -167,14 +174,14 @@ Still required for production:
 
 ### Phase 7 — Containerized deployment and controlled rollout
 
-**Status:** Repository artifacts exist, and the disposable local backend/frontend image build plus Compose runtime health check passed on the current tree. No production image publication, scan, deployment, or external-operation claim is made.
+**Status:** Repository artifacts exist. The disposable local backend/frontend image build plus Compose runtime health check is retained as 27 November historical evidence; it is not a 16 December expansion result. No production image publication, scan, deployment, or external-operation claim is made.
 
 1. Frontend/backend Dockerfiles, Compose topology, Nginx configuration, CI/release-control workflows, and backup/restore tooling exist in the working tree.
 2. The intended topology isolates MongoDB on the internal network and persists database/upload data.
 3. Release order is: verify artifacts → create/verify backup → deploy → health/readiness → migration dry run → approved migration → reconciliation/smoke → traffic/monitoring.
 4. Previous image digests and compatible configuration remain available for application rollback; an incompatible schema/data state requires restore of the verified snapshot.
 
-The repository-level local G7 build/runtime check passes. Gate G7 remains **not closed for production** because approved image digests/scans, production topology/configuration, deployment rehearsal, and rollback evidence are still missing. No production endpoint has been deployed.
+The historical repository-level local G7 build/runtime check passed at that checkpoint. Gate G7 remains **not closed for production** because a current release-candidate build/runtime check, approved image digests/scans, production topology/configuration, deployment rehearsal, and rollback evidence are still missing. No production endpoint has been deployed.
 
 ## 4. Data migration strategy
 
@@ -289,8 +296,8 @@ It defaults to dry-run and supports `--apply` and `--report`.
 | Electrical analysis | Strict 10/15/20/40/80 boundaries; missing input | Null-aware calculation and status | Unit/frontend contract tests |
 | Dashboard/anomalies | Selected period; counts; anomaly endpoint | Reconcile with filtered queries | Unit/integration/frontend tests |
 | Exports | Full population; formula-like text; limit exceeded | Complete row count; BOM/safe CSV; explicit error | Integration tests |
-| Guest sync | Valid/duplicate/malformed/timeout/config | No fallback; strict counts | Integration tests |
-| Frontend | Login, expired session, API error, map, forms, import | Component/E2E/visual evidence | Frontend + Playwright |
+| Guest sync/photo relay | Separate list/relay token branches; valid/duplicate/malformed/timeout/config; official redirect cases; relay-error mapping; local storage/admin access; failure isolation/retry; 50-attempt/30-second budget | No fallback; strict counts; no public link/binaries in MongoDB; image failures summarized | Unit/integration tests |
+| Frontend | Login, expired session, API error, map, forms, import; separate customer/guest pages; `Foto Dokumentasi` states | Component/E2E/visual evidence | Frontend + Playwright |
 | Security/release controls | CORS, limits, dependency/license/control checks | No wildcard CORS; approved finding disposition | Repository gates |
 | Container deployment | Image build, health, migration, smoke, rollback | CI/release record and restore rehearsal | **Local build/runtime passed; production publication/deployment open** |
 
@@ -307,7 +314,8 @@ The matrix defines coverage and evidence; it does not convert an open production
 - The production-target migration dry run is reviewed against 1,238 transformer records, 68,742 customer records, 53 names/106 period objects, and the 46/92 plus 7/14 reconciliation result.
 - Transformer identity is canonical and uniquely indexed.
 - The seven unresolved names are resolved or explicitly excluded by the data owner.
-- A backup has been created and successfully restored in an isolated target.
+- A MongoDB backup has been created and successfully restored in an isolated target.
+- If production avatar, transformer-photo, or guest-photo storage is enabled, a separate consistent `uploads_data` snapshot, isolated image-volume restore rehearsal, encrypted off-host copy, and approved live-file/backup retention decision exist. MongoDB backup evidence does not satisfy this gate.
 - CI is green, artifacts are scanned, and the release candidate is identified by immutable digest.
 
 ### 6.2 Rollout flow
@@ -363,7 +371,9 @@ The repository implements the mechanical part of the rollout flow; the human app
 
 These controls are verified by the release-control script suite and by a local end-to-end release simulation. They do not replace the production approvals, the signing key pair, the VPS/TLS setup, or the remote GitHub `production` environment and rulesets, which do not exist yet.
 
-## 7. 27 November 2026 evidence record
+## 7. Historical 27 November 2026 evidence record
+
+The rows in this section are a historical checkpoint, not the current expansion evidence. The 16 December 2026 SIGAP-expansion results are recorded in [testing strategy section 11.5](testing/strategy.md#115-sigap-expansion-validation--16-december-2026).
 
 | Evidence | Result | Scope |
 |---|---|---|
@@ -371,12 +381,12 @@ These controls are verified by the release-control script suite and by a local e
 | Transformer identity dry run | Passed against isolated empty DB: 0 pending updates/duplicates; plan for `transformer_name_key_unique` | Isolated only |
 | Transformer identity apply | Passed on isolated legacy DB; `Trafo Legacy` → `trafo legacy`, `Café Trafo` → `café trafo`; unique index created | Isolated only |
 | Duplicate identity scenario | Exited 1; both records retained unchanged and without `nameKey`; no canonical index; no merge/deletion | Isolated only |
-| Playwright E2E/visual | 4/4 passed on desktop/mobile Chromium using isolated MongoMemoryServer DB `sigap_ulp_labuhan_e2e` | Current rerun; isolated Mongo listener supplied on 127.0.0.1:27018 |
-| Repository test/gate matrix | Aggregate root suite 272/272 (31 files) and frontend 39/39 passed; lint/typecheck/build/API-contract/security/license/action-pin/ground-truth gates passed; actionlint, `bash -n`, Gitleaks, Trivy filesystem and image scans, Mermaid parse, and Markdown link checks passed | Repository only |
-| Docker image build | Passed for disposable backend/frontend images under Compose project `sigap-validation`, rebuilt from the final tree after the export/alias/release hardening | Local build only; no production image publication |
-| Docker runtime | Passed on the current tree: MongoDB, backend, and frontend containers healthy; frontend `/healthz` and backend `/api/ready` returned `200` | Local disposable runtime only; no production deployment |
-| Container and dependency image scans | Passed: Trivy 0.58.1 (pinned digest) reported 0 HIGH and 0 CRITICAL findings for the filesystem and for both rebuilt application images | Local scan only; production image scanning still runs in CI and the deploy workflow |
-| Production migration/deployment | Not performed | Explicitly not claimed |
+| Playwright E2E/visual | 4/4 passed on desktop/mobile Chromium using isolated MongoMemoryServer DB `sigap_ulp_labuhan_e2e` | Historical rerun; isolated Mongo listener supplied on 127.0.0.1:27018 |
+| Repository test/gate matrix | Aggregate root suite 272/272 (31 files) and frontend 39/39 passed; lint/typecheck/build/API-contract/security/license/action-pin/ground-truth gates passed; actionlint, `bash -n`, Gitleaks, Trivy filesystem and image scans, Mermaid parse, and Markdown link checks passed | Historical repository checkpoint only |
+| Docker image build | Passed for disposable backend/frontend images under Compose project `sigap-validation`, rebuilt from the then-final tree after the export/alias/release hardening | Historical local build only; no production image publication |
+| Docker runtime | Passed on the then-current tree: MongoDB, backend, and frontend containers healthy; frontend `/healthz` and backend `/api/ready` returned `200` | Historical local disposable runtime only; no production deployment |
+| Container and dependency image scans | Passed: Trivy 0.58.1 (pinned digest) reported 0 HIGH and 0 CRITICAL findings for the filesystem and for both then-rebuilt application images | Historical local scan only; production image scanning still runs in CI and the deploy workflow |
+| Production migration/deployment | Not performed at that checkpoint and still not claimed | Explicitly not claimed |
 
 ## 8. Explicit unresolved decisions
 
@@ -385,7 +395,7 @@ These are blockers or bounded product decisions, not assumed facts. Each has a s
 | ID | Decision required | Responsible role | Blocks | Safe current behavior |
 |---|---|---|---|---|
 | UD-01 | Approve a canonical transformer/alias for each of the seven unresolved HTML names | Data owner and operations owner | Measurement migration for 14 period records | Keep 7 names/14 records unresolved; attach only 46 names/92 eligible records |
-| UD-02 | Approve the Google Apps Script response schema, deployment identity, and request authentication | Integration owner | Production guest sync | Fail closed; no fallback/speculative rows |
+| UD-02 | Approve the Apps Script response/deployment contract; provision the Script Properties; publish a protected deployment version; verify live authentication enforcement and run a real synthetic list/photo smoke test | Integration owner and Google-account operator | Production protected guest sync | **Repository authentication/response contract implemented:** separate list/relay tokens, strict response handling, safe redirects, local photo storage, failure isolation, and fail-closed list behavior are in the tree. The published version remains older/unauthenticated; no protected deployment or successful external photo operation is claimed. |
 | UD-03 | Select the production domain, DNS owner, VPS, firewall scope, and TLS renewal owner | Operations owner | Production deployment | Do not expose a production endpoint |
 | UD-04 | Select MongoDB topology, credentials, backup schedule, retention, and restore target | Operations owner and DBA role | Production data migration/operations | Use isolated non-production databases only |
 | UD-05 | Approve customer PII access, export, audit, and retention policy | Data governance owner | Production customer access/export | Restrict to minimum required role and do not expand exports |
@@ -396,6 +406,7 @@ These are blockers or bounded product decisions, not assumed facts. Each has a s
 | UD-10 | Approve production image digests/scans and provide a CI execution environment for release validation | Engineering owner | Production publication and deployment automation | Preserve the disposable-project boundary; make no production image/deployment claim |
 | UD-11 | Decide the dedicated guest-sync rate-limit control | Security owner | Production guest-sync exposure | **Implemented:** dedicated per-user/per-address rate limiter (`429 RATE_LIMITED`) and single-flight coalescing of concurrent syncs; role/CSRF/origin and bounded upstream calls remain enforced |
 | UD-12 | Approve and rehearse the production-target migration | Data owner, operations owner, DBA role | Production data write | Continue to use isolated databases; release remains NO-GO |
+| UD-13 | Approve and rehearse `uploads_data` backup/restore, off-host copy, and live-file/backup retention for avatar, transformer, and guest photos | Operations owner, data governance owner, and DBA role | Production guest/transformer/avatar image release | MongoDB-only backup tooling is explicitly not treated as image backup; no live guest photo is deleted by an inferred retention period; production image release remains NO-GO |
 
 ## 9. Release decision
 
@@ -404,8 +415,8 @@ The repository is not release-ready. The minimum release decision requires all o
 1. a reviewed, approved production-target migration dry run with exact key/count reconciliation;
 2. canonical transformer identity plus the unique `transformer_name_key_unique` index in the target;
 3. the seven unresolved names resolved or explicitly excluded;
-4. approved Google Apps Script contract/request authentication and a non-production smoke test;
-5. approved production topology, secrets, PII policy, backup/restore rehearsal, and release-control evidence;
+4. approved Google Apps Script response/deployment contract, provisioned Script Properties, a published protected deployment, verified live token enforcement/Drive permissions, and a real synthetic list/photo smoke result;
+5. approved production topology, secrets, PII policy, MongoDB backup/restore rehearsal, separate `uploads_data` backup/restore/retention evidence, and release-control evidence;
 6. a clean root ESLint gate for the exact release-candidate revision; and
 7. approved production image digests/scans and a production-like deployment/rehearsal record.
 

@@ -1,6 +1,6 @@
 # Implemented Backend Architecture — SIGAP ULP Labuhan
 
-**Status:** Repository backend implementation as reconciled on 27 November 2026. It describes the current CommonJS/Express/Mongoose behavior and does not assert that production configuration, migration approval, or external operations have succeeded.  
+**Status:** Repository backend implementation as reconciled on 16 December 2026. It describes the current CommonJS/Express/Mongoose behavior and does not assert that production configuration, migration approval, protected deployment publication, or external operations have succeeded.
 **Contracts:** [API contract](../api/overview.md), [implemented schema](../database/schema.md), [ADR-0002](../decisions/ADR-0002-modular-backend-express-mongoose.md), [ADR-0005](../decisions/ADR-0005-secure-cookie-session-auth.md), [ADR-0006](../decisions/ADR-0006-import-preview-and-upsert.md).
 
 ## 1. Runtime baseline
@@ -18,6 +18,7 @@
 | Error contract | Central `{ "error": { "code", "message", "details"? } }` middleware |
 | Correlation | Every request receives `X-Request-ID` |
 | Operational endpoints | `/api/health` and `/api/ready`, outside the versioned business API |
+| Google branch credentials | Separate server-only list/relay tokens, each at least 32 characters when configured; the list token is required in production and the relay token is optional |
 
 The supported production MongoDB/Mongoose/base-image matrix remains an operational release decision. The repository runtime floor is not a production support claim.
 
@@ -49,7 +50,7 @@ flowchart TB
     Measurement["measurements\ncurrent WBP/LWBP replacement"]
     Customer["customers\nCRUD, search, pagination"]
     Dashboard["dashboard\nperiod summary and map"]
-    Guest["guests\nlist and backend sync"]
+    Guest["guests\nlist, backend sync, private photo relay"]
     Import["imports\npreview, job, issues, commit"]
     Export["exports\nCSV/XLSX generation"]
 
@@ -78,7 +79,7 @@ flowchart TB
 | `measurements` | Current WBP/LWBP document per transformer/period | Never fabricates source date/time; manual write replaces rather than silently merges |
 | `customers` | Canonical customer CRUD, bounded search, pagination | Keeps 12-digit IDs as strings; does not default tariff/power |
 | `dashboard` | Selected-period summary, anomaly preview, GeoJSON map data | Selected-period availability drives anomaly and map status; both period summaries remain available |
-| `guests` | Guest list and server-only Google synchronization | Never inserts fallback rows or accepts a client-supplied URL |
+| `guests` | Guest list, server-only Google synchronization, token-protected photo relay, and persistent local photo storage | Never inserts fallback rows, accepts a client-supplied URL, embeds image bytes in MongoDB, or returns a public Drive link |
 | `imports` | Parse, compare every row, persist preview job/issues, commit validated upserts | Never holds authoritative preview only in memory; never deletes canonical rows |
 | `exports` | Complete/bounded CSV/XLSX generation streamed from a bounded temporary file | Fails explicitly above 100,000 rows or above the output-byte ceiling; never silently truncates; concurrent exports are capped |
 
@@ -267,17 +268,38 @@ Rules:
 
 MongoDB transactions are not assumed for multi-document operations. The deployment topology and transactional requirement remain separate decisions.
 
-## 11. Upstream integration isolation
+## 11. Google Form branches, private relay, and persistent photos
 
-The guest client is a server-side adapter with:
+### 11.1 Separate server-only list and image branches
 
-- a server-only URL from runtime configuration;
-- HTTPS-only URL/path/host validation and a bounded redirect policy;
-- a 10-second timeout and a 5 MiB response limit;
-- strict array/record validation;
-- no static fallback records;
-- a summary separating fetched, inserted, duplicate, and rejected counts; and
-- redacted errors that do not echo upstream bodies or credentials.
+The outbound guest adapter uses one configured Apps Script deployment URL but keeps the list and image responses on separate authenticated branches:
+
+| Branch | Request contract | Credential | Bounds and result |
+|---|---|---|---|
+| List (default) | Top-level JSON array of validated guest records | `GOOGLE_FORM_LIST_TOKEN` | 10-second timeout, 5 MiB response ceiling, strict array/record validation, no static fallback rows |
+| Photo relay (`action=image`) | One validated file id and one base64 image payload | Independent `GOOGLE_FORM_IMAGE_RELAY_TOKEN` | At most 10 seconds per request but capped by the remaining aggregate image window; 4 MiB encoded-response ceiling and 2 MiB decoded-photo ceiling |
+
+Both branches use HTTPS-only host/path validation and the same narrow redirect policy: at most two redirects, each accepted only for either the configured Apps Script `exec` path on `script.google.com` or the official `https://script.googleusercontent.com/macros/echo` shape with a non-empty `user_content_key` (and optional `lib`). The ephemeral redirect target is never stored.
+
+Each token is server-only, at least 32 characters when configured, and independent from the other token. The list token is required for production startup; the relay token is conditional and may be absent when the photo relay is not enabled. The runtime accepts either the inline value or the matching `*_FILE` path, never both. The Compose contract forwards both forms and mounts the secret directory read-only under `/run/secrets`; no token is bundled, returned by the API, or written to normal logs.
+
+### 11.2 Persistent local copy and restricted retrieval
+
+A relayed photo is validated for MIME type, file signature, and size, then written with a server-generated random filename under `storage/uploads/guests`. The Compose upload volume persists that directory across container replacement. MongoDB stores only bounded metadata and status; image bytes are never embedded in MongoDB.
+
+The repository design does not create or return a public Drive link. The browser receives only the relative protected URL `GET /api/v1/guests/:id/image`, which requires an authenticated `admin` or `superadmin` and serves the local copy with `Cache-Control: private, no-store`. The upstream Drive file id, relay token, filesystem path, and internal failure code are not browser-visible.
+
+This is a repository privacy design, not proof of the real Google account's state. The actual private-folder sharing permissions and Form-upload visibility must still be checked by an operator on the target account.
+
+### 11.3 Aggregate image budget, failure isolation, and retry
+
+One synchronization run permits at most **50 relay attempts** within a strict **30-second aggregate image window**. Every attempt receives only the remaining window as its timeout, so a slow relay cannot add a full per-request timeout beyond that aggregate budget.
+
+- `imageFetchedCount`, `imageStoredCount`, `imageFailedCount`, `imageSkippedCount`, and `imageDeferredCount` separate attempts, successful local writes, failures, unchanged stored copies, and budget deferrals.
+- A per-image relay, validation, or local-storage failure does not delete or roll back the guest record. The guest remains with `imageStatus: "failed"` and an internal diagnostic code, and the next synchronization retries it. A failed local write is normalized to `IMAGE_STORAGE_ERROR`, removes a partial file best-effort, and does not prevent later images in the batch from being processed.
+- Exhausting the 50-attempt or 30-second budget marks the remaining image work as deferred and increments `imageDeferredCount`; the next synchronization can retry it.
+- A failure to persist required guest/image metadata is not converted into a false success summary; the database dependency failure remains visible.
+- List-branch authentication, response, redirect, and timeout failures remain HTTP error envelopes. A per-image relay or local-storage failure is isolated and normally yields a successful `200` synchronization summary with `imageFailedCount` or `imageDeferredCount`; internal image codes are never presented as HTTP envelope errors.
 
 ## 12. Observability and health
 
