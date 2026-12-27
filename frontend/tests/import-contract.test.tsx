@@ -8,9 +8,9 @@ import { normalizeImportCommit, normalizeImportPreview } from '../src/services/c
 const canonicalPreview = {
   importJobId: 'import-job-123',
   previewToken: 'preview-token-123',
-  kind: 'customer' as const,
+  kind: 'transformer' as const,
   format: 'xlsx' as const,
-  sourceFilename: 'pelanggan.xlsx',
+  sourceFilename: 'trafo.xlsx',
   sourceSha256: 'a'.repeat(64),
   sourceEncoding: null,
   sourceWorksheetName: null,
@@ -29,7 +29,7 @@ const canonicalPreview = {
       rowNumber: 4,
       field: 'name',
       code: 'REQUIRED',
-      message: 'ID Pelanggan wajib diisi.',
+      message: 'Nama Trafo wajib diisi.',
       rawValue: null,
       action: 'reject' as const,
     },
@@ -79,15 +79,9 @@ describe('Kontrak import preview dan commit', () => {
     });
     const onImported = vi.fn();
 
-    render(
-      <ModalImportPreview
-        defaultTarget="pelanggan"
-        onClose={vi.fn()}
-        onImported={onImported}
-      />,
-    );
+    render(<ModalImportPreview onClose={vi.fn()} onImported={onImported} />);
 
-    const file = new File(['id;nama'], 'pelanggan.xlsx', {
+    const file = new File(['nama;kapasitas'], 'trafo.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
     await user.upload(screen.getByLabelText('File CSV / XLSX'), file);
@@ -95,14 +89,14 @@ describe('Kontrak import preview dan commit', () => {
 
     await waitFor(() => expect(previewImport).toHaveBeenCalledTimes(1));
     expect(previewImport.mock.calls[0][0]).toBe(file);
-    expect(previewImport.mock.calls[0][1]).toBe('pelanggan');
+    expect(previewImport.mock.calls[0][1]).toBe('trafo');
     await waitFor(() => expect(getImportRows).toHaveBeenCalled());
     expect(
       screen.getByText(
         '2 baris ditolak dan tidak akan diimpor. Periksa kolom Keterangan pada tabel.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText('ID Pelanggan wajib diisi.')).toBeInTheDocument();
+    expect(screen.getByText('Nama Trafo wajib diisi.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Konfirmasi Import \(5 baris\)/ })).toBeEnabled();
     expect(commitImport).not.toHaveBeenCalled();
 
@@ -128,13 +122,7 @@ describe('Kontrak import preview dan commit', () => {
       data: { ...canonicalPreview, format: 'csv' },
     });
 
-    render(
-      <ModalImportPreview
-        defaultTarget="trafo"
-        onClose={vi.fn()}
-        onImported={vi.fn()}
-      />,
-    );
+    render(<ModalImportPreview onClose={vi.fn()} onImported={vi.fn()} />);
 
     const file = new File(['Kode Trafo'], 'trafo.csv', { type: 'text/csv' });
     await user.upload(screen.getByLabelText('File CSV / XLSX'), file);
@@ -160,24 +148,18 @@ describe('Kontrak import preview dan commit', () => {
       data: canonicalPreview,
     });
 
-    render(
-      <ModalImportPreview
-        defaultTarget="pelanggan"
-        onClose={vi.fn()}
-        onImported={vi.fn()}
-      />,
-    );
+    render(<ModalImportPreview onClose={vi.fn()} onImported={vi.fn()} />);
 
-    const file = new File(['id;nama'], 'pelanggan.xlsx', {
+    const file = new File(['nama;kapasitas'], 'trafo.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
     await user.upload(screen.getByLabelText('File CSV / XLSX'), file);
-    await user.type(screen.getByLabelText('Nama worksheet'), 'Data Pelanggan');
+    await user.type(screen.getByLabelText('Nama worksheet'), 'Data Trafo');
     await user.click(screen.getByRole('button', { name: /Pratinjau/ }));
 
     await waitFor(() => expect(previewImport).toHaveBeenCalledTimes(1));
-    expect(previewImport).toHaveBeenCalledWith(file, 'pelanggan', {
-      sheet: 'Data Pelanggan',
+    expect(previewImport).toHaveBeenCalledWith(file, 'trafo', {
+      sheet: 'Data Trafo',
     });
   });
 
@@ -198,15 +180,9 @@ describe('Kontrak import preview dan commit', () => {
     });
     vi.spyOn(api, 'commitImport').mockImplementation(() => new Promise(() => undefined));
 
-    render(
-      <ModalImportPreview
-        defaultTarget="pelanggan"
-        onClose={vi.fn()}
-        onImported={vi.fn()}
-      />,
-    );
+    render(<ModalImportPreview onClose={vi.fn()} onImported={vi.fn()} />);
 
-    const file = new File(['id;nama'], 'pelanggan.xlsx', {
+    const file = new File(['nama;kapasitas'], 'trafo.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
     await user.upload(screen.getByLabelText('File CSV / XLSX'), file);
@@ -223,32 +199,42 @@ describe('Kontrak import preview dan commit', () => {
     expect(screen.getByRole('button', { name: 'Batal' })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Ganti File/ })).toBeDisabled();
     expect(screen.getByLabelText('File CSV / XLSX')).toBeDisabled();
-    expect(screen.getByRole('radio', { name: 'Pelanggan' })).toBeDisabled();
   });
 
-  it('membuang file ketika target import berubah agar file lama tidak dipakai untuk dataset lain', async () => {
+  it('menerima target pelanggan dan mengirim dataset customer ke backend', async () => {
     const user = userEvent.setup();
-    const previewImport = vi.spyOn(api, 'previewImport');
+    const previewImport = vi.spyOn(api, 'previewImport').mockResolvedValue({
+      success: true,
+      status: 'success',
+      message: '',
+      data: { ...canonicalPreview, kind: 'customer', sourceFilename: 'pelanggan.xlsx' },
+    });
 
     render(
       <ModalImportPreview
-        defaultTarget="trafo"
+        defaultTarget="pelanggan"
         onClose={vi.fn()}
         onImported={vi.fn()}
       />,
     );
 
-    const fileInput = screen.getByLabelText('File CSV / XLSX') as HTMLInputElement;
-    const file = new File(['name'], 'trafo.csv', { type: 'text/csv' });
-    await user.upload(fileInput, file);
+    expect(screen.getByRole('heading', { name: 'Import Data Pelanggan' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Pelanggan' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Trafo' })).not.toBeChecked();
 
-    expect(screen.getByRole('button', { name: /Pratinjau/ })).toBeEnabled();
+    const file = new File(['id;nama'], 'pelanggan.csv', { type: 'text/csv' });
+    await user.upload(screen.getByLabelText('File CSV / XLSX'), file);
+    await user.click(screen.getByRole('button', { name: /Pratinjau/ }));
 
-    await user.click(screen.getByRole('radio', { name: 'Pelanggan' }));
+    await waitFor(() => expect(previewImport).toHaveBeenCalledTimes(1));
+    expect(previewImport).toHaveBeenCalledWith(file, 'pelanggan', {});
+  });
 
-    expect(fileInput.files).toHaveLength(0);
-    expect(screen.getByRole('button', { name: /Pratinjau/ })).toBeDisabled();
-    expect(previewImport).not.toHaveBeenCalled();
+  it('memisahkan pilihan target trafo dan pelanggan', () => {
+    render(<ModalImportPreview onClose={vi.fn()} onImported={vi.fn()} />);
+
+    expect(screen.getByRole('radio', { name: 'Trafo' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Pelanggan' })).not.toBeChecked();
   });
 
   it('menormalkan preview backend canonical', () => {

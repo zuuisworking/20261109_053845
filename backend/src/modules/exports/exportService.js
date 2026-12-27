@@ -11,6 +11,7 @@ const Measurement = require('../measurements/measurementModel');
 const Customer = require('../customers/customerModel');
 const GuestVisit = require('../guests/guestModel');
 const { calculateIncomingAnalysis } = require('../../shared/utils/electricalCalculator');
+const { resolveCustomerJenis } = require('../../shared/utils/customerJenis');
 const AppError = require('../../shared/errors/AppError');
 const {
   ByteLimitTransform,
@@ -21,7 +22,7 @@ const {
   EXPORT_CONCURRENCY_CODE,
 } = require('./exportLimits');
 
-const MAX_EXPORT_ROWS = 100000;
+const MAX_EXPORT_ROWS = 150000;
 const TRANSFORMER_BATCH_SIZE = 500;
 const UTF8_BOM = Buffer.from('\uFEFF', 'utf8');
 const EXPORT_TEMP_PREFIX = 'sigap-export-';
@@ -29,7 +30,12 @@ const EXPORT_TEMP_PREFIX = 'sigap-export-';
 function normalizeFormat(format = 'csv') {
   const normalized = String(format || 'csv').trim().toLowerCase();
   if (!['csv', 'xlsx'].includes(normalized)) {
-    throw new AppError('Format ekspor harus csv atau xlsx.', 415);
+    throw new AppError(
+      'Format ekspor harus csv atau xlsx.',
+      415,
+      null,
+      'UNSUPPORTED_MEDIA_TYPE',
+    );
   }
   return normalized;
 }
@@ -372,6 +378,7 @@ class ExportService {
       'Alamat',
       'Penyulang',
       'Status',
+      'Jenis',
     ];
 
     const rows = this.guardedRows(this.customerExportRows());
@@ -405,6 +412,7 @@ class ExportService {
         sanitizeSpreadsheetText(customer.address),
         sanitizeSpreadsheetText(customer.feeder),
         sanitizeSpreadsheetText(customer.status),
+        sanitizeSpreadsheetText(resolveCustomerJenis(customer.jenis, customer.tariff)),
       ];
     }
   }
@@ -425,6 +433,7 @@ class ExportService {
       'Waktu Kunjungan',
       'Waktu Kunjungan Asli',
       'Nama Tamu',
+      'Nama Petugas',
       'No Handphone',
       'ID Pelanggan',
       'Keperluan',
@@ -455,6 +464,7 @@ class ExportService {
         guest.timestamp ? new Date(guest.timestamp).toISOString() : null,
         sanitizeSpreadsheetText(guest.timestampRaw),
         sanitizeSpreadsheetText(guest.guestName),
+        sanitizeSpreadsheetText(guest.officerName),
         sanitizeSpreadsheetText(guest.phone),
         sanitizeSpreadsheetText(guest.customerId),
         sanitizeSpreadsheetText(guest.purpose),

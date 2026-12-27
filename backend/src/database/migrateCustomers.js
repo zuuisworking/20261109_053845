@@ -8,6 +8,7 @@ process.env.DOTENV_CONFIG_QUIET = process.env.DOTENV_CONFIG_QUIET || 'true';
 const { connectDatabase, disconnectDatabase } = require('./connection');
 const Customer = require('../modules/customers/customerModel');
 const { verifyCustomerSources } = require('./customerSourceVerifier');
+const { normalizeCustomerAddress } = require('../shared/utils/customerAddress');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const DEFAULT_SOURCE = path.join(
@@ -251,7 +252,7 @@ function parseCustomerSource(sourcePath) {
     const powerValue = String(row[3] || '').trim();
     const power = powerValue || null;
     const addressValue = String(row[4] || '').trim();
-    const address = addressValue || null;
+    const address = normalizeCustomerAddress(addressValue);
     let valid = true;
 
     if (!CUSTOMER_ID_PATTERN.test(customerId)) {

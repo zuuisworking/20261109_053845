@@ -29,4 +29,20 @@ describe('Konteks export dataset aktif', () => {
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('menjalankan endpoint ekspor pelanggan ketika target pelanggan aktif', async () => {
+    const user = userEvent.setup();
+    const exportCustomers = vi.spyOn(api, 'exportCustomers').mockResolvedValue();
+    const onClose = vi.fn();
+
+    render(<ModalExport defaultTarget="pelanggan" onClose={onClose} />);
+
+    expect(screen.getByRole('radio', { name: 'Pelanggan' })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+
+    await waitFor(() => {
+      expect(exportCustomers).toHaveBeenCalledWith('xlsx');
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1,6 +1,14 @@
 const mongoose = require('mongoose');
 const Customer = require('./customerModel');
 const AppError = require('../../shared/errors/AppError');
+const { normalizeCustomerAddress } = require('../../shared/utils/customerAddress');
+const {
+  CUSTOMER_JENIS_PASCABAYAR,
+  CUSTOMER_JENIS_PRABAYAR,
+  deriveCustomerJenisFromTariff,
+  normalizeCustomerJenis,
+  resolveCustomerJenis,
+} = require('../../shared/utils/customerJenis');
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -162,6 +170,7 @@ function serializeCustomer(customer) {
     customerId: source.customerId ?? null,
     name: source.name ?? null,
     tariff: source.tariff ?? null,
+    jenis: normalizeCustomerJenis(source.jenis) ?? deriveCustomerJenisFromTariff(source.tariff),
     power: powerRaw,
     powerVa: source.powerVa ?? null,
     address: source.address ?? null,
@@ -187,6 +196,8 @@ class CustomerService {
     pageSize,
     search = '',
     q = '',
+    jenis,
+    view,
   } = {}) {
     const pageNum = parseBoundedInteger(page, DEFAULT_PAGE, {
       min: 1,
@@ -199,7 +210,7 @@ class CustomerService {
       { min: 1, max: MAX_LIMIT, path: 'pageSize' },
     );
 
-    const query = {};
+    const baseQuery = {};
     const cleanSearch = typeof (q || search) === 'string' ? (q || search).trim() : '';
     if (cleanSearch.length > 100) {
       throw semanticValidationError(
@@ -220,17 +231,41 @@ class CustomerService {
           },
         });
       }
-      query.$or = clauses;
+      baseQuery.$or = clauses;
     }
 
-    const totalItems = await Customer.countDocuments(query);
-    const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / limitNum);
+    // Filter kategori (tab Semua/Prabayar/Pascabayar). 'semua'/'all'/kosong
+    // berarti tanpa filter jenis.
+    const jenisFilter = normalizeCustomerJenis(jenis ?? view);
+    const query = jenisFilter ? { ...baseQuery, jenis: jenisFilter } : baseQuery;
     const skip = (pageNum - 1) * limitNum;
-    const documents = await Customer.find(query)
-      .sort({ customerId: 1, _id: 1 })
-      .skip(skip)
-      .limit(limitNum)
-      .lean();
+
+    const [totalItems, countsAggregation, documents] = await Promise.all([
+      Customer.countDocuments(query),
+      Customer.aggregate([
+        { $match: baseQuery },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            prabayar: {
+              $sum: { $cond: [{ $eq: ['$jenis', CUSTOMER_JENIS_PRABAYAR] }, 1, 0] },
+            },
+            pascabayar: {
+              $sum: { $cond: [{ $eq: ['$jenis', CUSTOMER_JENIS_PASCABAYAR] }, 1, 0] },
+            },
+          },
+        },
+      ]),
+      Customer.find(query)
+        .sort({ customerId: 1, _id: 1 })
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
+    ]);
+
+    const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / limitNum);
+    const counts = countsAggregation[0] || {};
 
     return {
       items: documents.map(serializeCustomer),
@@ -239,6 +274,11 @@ class CustomerService {
         pageSize: limitNum,
         total: totalItems,
         totalPages,
+      },
+      counts: {
+        total: counts.total || 0,
+        prabayar: counts.prabayar || 0,
+        pascabayar: counts.pascabayar || 0,
       },
     };
   }
@@ -268,11 +308,14 @@ class CustomerService {
     }
 
     const power = normalizePowerInput(data) || { powerRaw: null, powerVa: null };
+    const tariff = cleanOptionalString(data.tariff);
     const doc = {
       customerId,
       name,
-      tariff: cleanOptionalString(data.tariff),
-      address: cleanOptionalString(data.address),
+      tariff,
+      jenis: resolveCustomerJenis(data.jenis, tariff),
+      address: normalizeCustomerAddress(data.address),
+      feeder: cleanOptionalString(data.feeder),
       powerRaw: power.powerRaw,
       powerVa: power.powerVa,
       source: 'operator',
@@ -305,10 +348,13 @@ class CustomerService {
     }
 
     const power = normalizePowerInput(data) || { powerRaw: null, powerVa: null };
+    const tariff = cleanOptionalString(data.tariff);
     customer.customerId = customerId;
     customer.name = name;
-    customer.tariff = cleanOptionalString(data.tariff);
-    customer.address = cleanOptionalString(data.address);
+    customer.tariff = tariff;
+    customer.jenis = resolveCustomerJenis(data.jenis, tariff);
+    customer.address = normalizeCustomerAddress(data.address);
+    customer.feeder = cleanOptionalString(data.feeder);
     customer.powerRaw = power.powerRaw;
     customer.powerVa = power.powerVa;
 

@@ -7,6 +7,7 @@ class CustomerController {
       res.status(200).json({
         data: result.items,
         meta: result.meta,
+        counts: result.counts,
       });
     } catch (err) {
       next(err);

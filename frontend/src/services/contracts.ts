@@ -1,10 +1,15 @@
 import type {
   Customer,
+  CustomerCounts,
   CustomerListData,
   DashboardData,
   ExportFormat,
   ExportDataset,
+  GuestImage,
   GuestListData,
+  GuestSyncInvalidRow,
+  GuestSyncInvalidRowError,
+  GuestSyncSummary,
   GuestVisit,
   ImportCommitResult,
   ImportIssue,
@@ -146,6 +151,11 @@ function normalizeTransformer(value: unknown): Transformer {
   return {
     id: String(source.id ?? source._id ?? ''),
     name: String(source.name ?? ''),
+    hasImage: Boolean(source.hasImage),
+    imageUrl:
+      source.imageUrl === null || source.imageUrl === undefined
+        ? null
+        : String(source.imageUrl),
     feeder: source.feeder === null || source.feeder === undefined ? null : String(source.feeder),
     capacity: source.capacity === null || source.capacity === undefined ? null : String(source.capacity),
     capacityKva: capacityKva !== null && Number.isFinite(capacityKva) ? capacityKva : null,
@@ -234,6 +244,10 @@ function normalizeCustomer(value: unknown): Customer {
     customerId: String(source.customerId ?? ''),
     name: String(source.name ?? ''),
     tariff: source.tariff === null || source.tariff === undefined ? null : String(source.tariff),
+    jenis:
+      source.jenis === 'Prabayar' || source.jenis === 'Pascabayar'
+        ? source.jenis
+        : null,
     power:
       source.power === null || source.power === undefined
         ? source.powerRaw === null || source.powerRaw === undefined
@@ -260,6 +274,29 @@ function normalizeCustomer(value: unknown): Customer {
 
 function normalizeGuest(value: unknown): GuestVisit {
   const source = isRecord(value) ? value : {};
+  const rawImageStatus = String(source.imageStatus ?? '').trim().toLowerCase();
+  const imageStatus: GuestVisit['imageStatus'] =
+    rawImageStatus === 'available' || rawImageStatus === 'failed'
+      ? rawImageStatus
+      : 'none';
+
+  const rawImages = Array.isArray(source.images) ? source.images : [];
+  const images: GuestImage[] = rawImages
+    .filter((entry) => isRecord(entry) && typeof entry.url === 'string' && entry.url !== '')
+    .map((entry) => {
+      const image = entry as Record<string, unknown>;
+      return {
+        url: String(image.url),
+        name: image.name === null || image.name === undefined ? null : String(image.name),
+        mimeType:
+          image.mimeType === null || image.mimeType === undefined
+            ? null
+            : String(image.mimeType),
+        size:
+          typeof image.size === 'number' && Number.isFinite(image.size) ? image.size : null,
+      };
+    });
+
   return {
     id: String(source.id ?? source._id ?? ''),
     syncFingerprint: String(source.syncFingerprint ?? ''),
@@ -269,6 +306,10 @@ function normalizeGuest(value: unknown): GuestVisit {
         ? null
         : String(source.timestampRaw),
     guestName: String(source.guestName ?? ''),
+    officerName:
+      source.officerName === null || source.officerName === undefined
+        ? null
+        : String(source.officerName),
     phone: String(source.phone ?? ''),
     customerId:
       source.customerId === null || source.customerId === undefined
@@ -276,6 +317,10 @@ function normalizeGuest(value: unknown): GuestVisit {
         : String(source.customerId),
     purpose: String(source.purpose ?? ''),
     source: String(source.source ?? ''),
+    hasImage: images.length > 0 || Boolean(source.hasImage),
+    imageCount: images.length,
+    images,
+    imageStatus,
     sourceRecordId:
       source.sourceRecordId === null || source.sourceRecordId === undefined
         ? null
@@ -313,7 +358,24 @@ export function normalizeCustomerList(payload: unknown): CustomerListData {
     pagination.totalPages = Math.max(1, Math.ceil(items.length / pagination.limit));
   }
 
-  return { items, pagination };
+  const countsSource = isRecord(envelopeRecord.counts)
+    ? envelopeRecord.counts
+    : isRecord(meta?.counts)
+      ? meta.counts
+      : isRecord(rootRecord.counts)
+        ? rootRecord.counts
+        : {};
+  const toCount = (value: unknown): number => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0;
+  };
+  const counts: CustomerCounts = {
+    total: toCount(countsSource.total),
+    prabayar: toCount(countsSource.prabayar),
+    pascabayar: toCount(countsSource.pascabayar),
+  };
+
+  return { items, pagination, counts };
 }
 
 export function normalizeGuestList(payload: unknown): GuestListData {
@@ -343,6 +405,65 @@ export function normalizeGuestList(payload: unknown): GuestListData {
   }
 
   return { items, pagination };
+}
+
+function normalizeGuestSyncCount(source: unknown, path: string): number {
+  return Math.max(0, Math.trunc(firstNumber(source, [path])));
+}
+
+function normalizeGuestSyncInvalidRow(value: unknown): GuestSyncInvalidRow | null {
+  if (!isRecord(value)) return null;
+
+  const errors: GuestSyncInvalidRowError[] = Array.isArray(value.errors)
+    ? value.errors.flatMap((entry) => {
+        if (!isRecord(entry)) return [];
+        return [
+          {
+            field: typeof entry.field === 'string' ? entry.field : null,
+            code: typeof entry.code === 'string' ? entry.code : '',
+            message: typeof entry.message === 'string' ? entry.message : '',
+          },
+        ];
+      })
+    : [];
+
+  return {
+    rowNumber: normalizeGuestSyncCount(value, 'rowNumber'),
+    errors,
+  };
+}
+
+export function normalizeGuestSyncSummary(value: unknown): GuestSyncSummary {
+  const source = isRecord(value) ? value : {};
+  const invalidRows = Array.isArray(source.invalidRows)
+    ? source.invalidRows
+        .map(normalizeGuestSyncInvalidRow)
+        .filter((row): row is GuestSyncInvalidRow => row !== null)
+    : [];
+  const lastSyncTime =
+    typeof source.lastSyncTime === 'string' && source.lastSyncTime.trim()
+      ? source.lastSyncTime
+      : null;
+
+  return {
+    totalFetched: normalizeGuestSyncCount(source, 'totalFetched'),
+    fetchedCount: normalizeGuestSyncCount(source, 'fetchedCount'),
+    insertedCount: normalizeGuestSyncCount(source, 'insertedCount'),
+    duplicateCount: normalizeGuestSyncCount(source, 'duplicateCount'),
+    duplicateSkipped: normalizeGuestSyncCount(source, 'duplicateSkipped'),
+    duplicatesInFile: normalizeGuestSyncCount(source, 'duplicatesInFile'),
+    existingDuplicateCount: normalizeGuestSyncCount(source, 'existingDuplicateCount'),
+    invalidCount: normalizeGuestSyncCount(source, 'invalidCount'),
+    rejectedCount: normalizeGuestSyncCount(source, 'rejectedCount'),
+    invalidRows,
+    invalidRowsTruncated: Boolean(source.invalidRowsTruncated),
+    imageFetchedCount: normalizeGuestSyncCount(source, 'imageFetchedCount'),
+    imageStoredCount: normalizeGuestSyncCount(source, 'imageStoredCount'),
+    imageFailedCount: normalizeGuestSyncCount(source, 'imageFailedCount'),
+    imageSkippedCount: normalizeGuestSyncCount(source, 'imageSkippedCount'),
+    imageDeferredCount: normalizeGuestSyncCount(source, 'imageDeferredCount'),
+    lastSyncTime,
+  };
 }
 
 function normalizeAnalysisStatus(value: unknown): MapPoint['visualStatus'] {

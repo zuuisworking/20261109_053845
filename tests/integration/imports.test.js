@@ -148,6 +148,100 @@ describe('MongoDB-backed canonical customer import preview and commit', () => {
     expect(updated.sourceMetadata.importJobId).toBe(preview.body.data.importJobId);
   });
 
+  it('cleans the address and derives jenis before importing a customer', async () => {
+    const session = await loginTestUser(app);
+    const csv = [
+      'id_pelanggan;nama;tarif;daya;alamat',
+      '520100000006;Pelanggan Alamat Bersih;B1;900;JL MABAR NO  RT/RW  /  XII',
+      '520100000007;Pelanggan Token;R1MT;900;JL PASAR 1 NO 12',
+      '',
+    ].join('\n');
+
+    const preview = await previewCustomers(session, csv);
+    expect(preview.status).toBe(201);
+    expect(preview.body.data.summary).toMatchObject({
+      validRows: 2,
+      insertCount: 2,
+      rejectedCount: 0,
+    });
+
+    const commit = await commitImport(session, preview.body.data);
+    expect(commit.status).toBe(200);
+
+    const imported = await Customer.findOne({ customerId: '520100000006' }).lean();
+    expect(imported.address).toBe('JL MABAR');
+    expect(imported.jenis).toBe('Pascabayar');
+
+    const tokenImported = await Customer.findOne({ customerId: '520100000007' }).lean();
+    expect(tokenImported.address).toBe('JL PASAR 1');
+    expect(tokenImported.jenis).toBe('Prabayar');
+  });
+
+  it('imports and updates the optional customer feeder column', async () => {
+    const session = await loginTestUser(app);
+    await Customer.updateOne(
+      { customerId: '520100000001' },
+      { $set: { feeder: 'FEEDER-LAMA' } },
+    );
+    const csv = [
+      'id_pelanggan;nama;penyulang',
+      '520100000001;Pelanggan Satu;FEEDER-BARU',
+      '520100000005;Pelanggan Lima;FEEDER-LIMA',
+      '',
+    ].join('\n');
+
+    const preview = await previewCustomers(session, csv);
+    expect(preview.status).toBe(201);
+    expect(preview.body.data.summary).toMatchObject({
+      insertCount: 1,
+      updateCount: 1,
+      unchangedCount: 0,
+      rejectedCount: 0,
+    });
+
+    const commit = await commitImport(session, preview.body.data);
+    expect(commit.status).toBe(200);
+    expect(commit.body.data.result).toMatchObject({
+      insertedCount: 1,
+      updatedCount: 1,
+    });
+
+    const updated = await Customer.findOne({ customerId: '520100000001' }).lean();
+    const inserted = await Customer.findOne({ customerId: '520100000005' }).lean();
+    expect(updated.feeder).toBe('FEEDER-BARU');
+    expect(inserted.feeder).toBe('FEEDER-LIMA');
+  });
+
+  it('does not erase an existing customer feeder when the import omits that column', async () => {
+    const session = await loginTestUser(app);
+    await Customer.updateOne(
+      { customerId: '520100000001' },
+      { $set: { feeder: 'FEEDER-TETAP' } },
+    );
+    const csv = [
+      'id_pelanggan;nama',
+      '520100000001;Pelanggan Satu',
+      '',
+    ].join('\n');
+
+    const preview = await previewCustomers(session, csv);
+    expect(preview.status).toBe(201);
+    expect(preview.body.data.summary).toMatchObject({
+      updateCount: 0,
+      unchangedCount: 1,
+    });
+
+    const commit = await commitImport(session, preview.body.data);
+    expect(commit.status).toBe(200);
+    expect(commit.body.data.result).toMatchObject({
+      updatedCount: 0,
+      unchangedCount: 1,
+    });
+
+    const updated = await Customer.findOne({ customerId: '520100000001' }).lean();
+    expect(updated.feeder).toBe('FEEDER-TETAP');
+  });
+
   it('binds a preview token and job to the user who created it', async () => {
     const ownerSession = await loginTestUser(app);
     const csv = [

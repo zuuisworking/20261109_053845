@@ -123,6 +123,8 @@ export interface SaveMeasurementRequest {
 export interface Transformer {
   id: string;
   name: string;
+  hasImage?: boolean;
+  imageUrl?: string | null;
   feeder: string | null;
   capacity: string | null;
   capacityKva: number | null;
@@ -172,11 +174,15 @@ export interface MapPoint {
   coordinates: [number, number];
 }
 
+export type CustomerJenis = 'Prabayar' | 'Pascabayar';
+export type CustomerView = 'semua' | 'prabayar' | 'pascabayar';
+
 export interface Customer {
   id: string;
   customerId: string;
   name: string;
   tariff: string | null;
+  jenis?: CustomerJenis | null;
   power: string | null;
   powerVa: number | null;
   address: string | null;
@@ -190,19 +196,64 @@ export interface Customer {
   updatedAt?: string | null;
 }
 
+export type GuestImageStatus = 'none' | 'available' | 'failed';
+
+export interface GuestImage {
+  url: string;
+  name?: string | null;
+  mimeType?: string | null;
+  size?: number | null;
+}
+
 export interface GuestVisit {
   id: string;
   syncFingerprint: string;
   timestamp: string | null;
   timestampRaw?: string | null;
   guestName: string;
+  officerName: string | null;
   phone: string;
   customerId: string | null;
   purpose: string;
   source: string;
   sourceRecordId?: string | null;
+  hasImage?: boolean;
+  imageCount?: number;
+  images?: GuestImage[];
+  imageStatus?: GuestImageStatus;
   syncedAt?: string | null;
   createdAt?: string | null;
+}
+
+export interface GuestSyncInvalidRowError {
+  field: string | null;
+  code: string;
+  message: string;
+}
+
+export interface GuestSyncInvalidRow {
+  rowNumber: number;
+  errors: GuestSyncInvalidRowError[];
+}
+
+export interface GuestSyncSummary {
+  totalFetched: number;
+  fetchedCount: number;
+  insertedCount: number;
+  duplicateCount: number;
+  duplicateSkipped: number;
+  duplicatesInFile: number;
+  existingDuplicateCount: number;
+  invalidCount: number;
+  rejectedCount: number;
+  invalidRows: GuestSyncInvalidRow[];
+  invalidRowsTruncated: boolean;
+  imageFetchedCount: number;
+  imageStoredCount: number;
+  imageFailedCount: number;
+  imageSkippedCount: number;
+  imageDeferredCount: number;
+  lastSyncTime: string | null;
 }
 
 export interface Pagination {
@@ -230,14 +281,23 @@ export interface CustomerWritePayload {
   customerId: string;
   name: string;
   tariff?: string | null;
+  jenis?: CustomerJenis | null;
   power?: string | null;
   powerVa?: number | null;
   address?: string | null;
+  feeder?: string | null;
+}
+
+export interface CustomerCounts {
+  total: number;
+  prabayar: number;
+  pascabayar: number;
 }
 
 export interface CustomerListData {
   items: Customer[];
   pagination: Pagination;
+  counts?: CustomerCounts;
 }
 
 export interface GuestListData {

@@ -8,6 +8,7 @@ import type {
   DatasetType,
   ExportFormat,
   GuestListData,
+  GuestSyncSummary,
   ImportCommitResult,
   ImportIssue,
   ImportPreview,
@@ -26,6 +27,7 @@ import {
   normalizeCustomerList,
   normalizeDashboard,
   normalizeGuestList,
+  normalizeGuestSyncSummary,
   normalizeImportCommit,
   normalizeImportIssues,
   normalizeImportPreview,
@@ -580,6 +582,23 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  uploadTransformerImage: (id: string, file: File) => {
+    const formData = new FormData();
+    formData.append('image', file);
+    return request<Transformer>(`/transformers/${encodeURIComponent(id)}/image`, {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  deleteTransformerImage: (id: string) =>
+    request<{ id: string; deleted: boolean }>(
+      `/transformers/${encodeURIComponent(id)}/image`,
+      {
+        method: 'DELETE',
+      },
+    ),
+
   deleteTransformer: (id: string) =>
     request<null>(`/transformers/${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -595,14 +614,22 @@ export const api = {
     }),
 
   getCustomers: async (
-    params: { page?: number; pageSize?: number; limit?: number; q?: string; search?: string } = {},
+    params: {
+      page?: number;
+      pageSize?: number;
+      limit?: number;
+      q?: string;
+      search?: string;
+      jenis?: string;
+    } = {},
     signal?: AbortSignal,
   ): Promise<ApiEnvelope<CustomerListData>> => {
-    const { limit, search, ...canonicalParams } = params;
+    const { limit, search, jenis, ...canonicalParams } = params;
     const query = buildQuery({
       ...canonicalParams,
       pageSize: canonicalParams.pageSize ?? limit,
       q: canonicalParams.q ?? search,
+      jenis: jenis && jenis !== 'semua' ? jenis : undefined,
     });
     const envelope = await request<unknown>(`/customers${query}`, { signal });
     return { ...envelope, data: normalizeCustomerList(envelope) };
@@ -639,11 +666,13 @@ export const api = {
     return { ...envelope, data: normalizeGuestList(envelope) };
   },
 
-  syncGuests: () =>
-    request<null>('/guests/sync', {
+  syncGuests: async (): Promise<ApiEnvelope<GuestSyncSummary>> => {
+    const envelope = await request<unknown>('/guests/sync', {
       method: 'POST',
       body: JSON.stringify({}),
-    }),
+    });
+    return { ...envelope, data: normalizeGuestSyncSummary(envelope.data) };
+  },
 
   previewImport: async (
     file: File,

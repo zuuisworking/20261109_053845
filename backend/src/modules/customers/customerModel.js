@@ -4,8 +4,10 @@ const {
   CUSTOMER_TARIFF_MAX_LENGTH,
   CUSTOMER_POWER_RAW_MAX_LENGTH,
   CUSTOMER_ADDRESS_MAX_LENGTH,
+  CUSTOMER_FEEDER_MAX_LENGTH,
   MAX_POWER_VA,
 } = require('../../shared/constants/domainLimits');
+const { CUSTOMER_JENIS_VALUES } = require('../../shared/utils/customerJenis');
 
 const customerSchema = new mongoose.Schema(
   {
@@ -34,6 +36,14 @@ const customerSchema = new mongoose.Schema(
         CUSTOMER_TARIFF_MAX_LENGTH,
         `Tarif maksimal ${CUSTOMER_TARIFF_MAX_LENGTH} karakter`,
       ],
+    },
+    // Kategori layanan: 'Prabayar' (token) atau 'Pascabayar' (reguler).
+    // Diisi saat import/create (eksplisit atau diturunkan dari tarif) dan
+    // di-backfill oleh migrasi kategori pelanggan.
+    jenis: {
+      type: String,
+      enum: CUSTOMER_JENIS_VALUES,
+      index: true,
     },
     // `powerRaw` menyimpan teks daya asli. `power` adalah alias legacy.
     powerRaw: {
@@ -69,6 +79,10 @@ const customerSchema = new mongoose.Schema(
     feeder: {
       type: String,
       trim: true,
+      maxlength: [
+        CUSTOMER_FEEDER_MAX_LENGTH,
+        `Penyulang maksimal ${CUSTOMER_FEEDER_MAX_LENGTH} karakter`,
+      ],
       index: true,
     },
     status: {

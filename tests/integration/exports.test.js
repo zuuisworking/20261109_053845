@@ -1,6 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const ExcelJS = require('exceljs');
+const request = require('supertest');
 const { parse: parseDelimited } = require('csv-parse/sync');
 const config = require('../../backend/src/config');
 const Customer = require('../../backend/src/modules/customers/customerModel');
@@ -26,6 +27,11 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await clearTestDatabase();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 afterAll(async () => {
@@ -81,12 +87,43 @@ function guestProvenanceData() {
     syncedAt: new Date('2026-11-26T09:00:00.000Z'),
     sourceRecordId: 'source-record-1',
     guestName: 'Tamu Provenance',
+    officerName: 'Petugas ULP',
     phone: '08123456789',
     customerId: '520100000001',
     purpose: 'Kunjungan provenance',
     source: 'google_form',
   };
 }
+
+describe('export access and format guards', () => {
+  it('requires authentication for every export endpoint', async () => {
+    for (const endpoint of [
+      '/api/v1/exports/transformers',
+      '/api/v1/exports/customers',
+      '/api/v1/exports/guests',
+    ]) {
+      const response = await request(app).get(endpoint);
+      expect(response.status).toBe(401);
+      expect(response.body.error.code).toBe('UNAUTHENTICATED');
+      expect(response.headers['content-disposition']).toBeUndefined();
+    }
+  });
+
+  it('rejects an unsupported export format without returning a file', async () => {
+    await createTestUser();
+    const session = await loginTestUser(app);
+
+    const response = await requestJson(
+      session,
+      '/api/v1/exports/customers?format=pdf',
+    );
+
+    expect(response.status).toBe(415);
+    expect(response.headers['content-type']).toContain('application/json');
+    expect(response.headers['content-disposition']).toBeUndefined();
+    expect(response.body.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
+  });
+});
 
 describe('complete customer export', () => {
   beforeEach(async () => {
@@ -163,6 +200,59 @@ describe('complete customer export', () => {
   });
 });
 
+describe('customer export spreadsheet safety', () => {
+  beforeEach(async () => {
+    await createTestUser();
+    await Customer.create({
+      customerId: '520100000099',
+      name: '=1+1',
+      tariff: '+B1',
+      powerRaw: '1.300',
+      powerVa: 1300,
+      address: '-Alamat pelanggan',
+      feeder: '@FEEDER-01',
+      status: 'Aktif',
+    });
+  });
+
+  it('neutralizes formula prefixes in CSV without changing the customer ID or numeric power', async () => {
+    const session = await loginTestUser(app);
+    const response = await download(session, '/api/v1/exports/customers?format=csv');
+
+    expect(response.status).toBe(200);
+    const rows = parseCsvRows(response.body);
+
+    expect(rows[1][1]).toBe('520100000099');
+    expect(rows[1][1]).toHaveLength(12);
+    expect(rows[1][2]).toBe("'=1+1");
+    expect(rows[1][3]).toBe("'+B1");
+    expect(rows[1][4]).toBe('1.300');
+    expect(rows[1][5]).toBe('1300');
+    expect(rows[1][6]).toBe("'-Alamat pelanggan");
+    expect(rows[1][7]).toBe("'@FEEDER-01");
+  });
+
+  it('neutralizes formula prefixes in XLSX while keeping the ID text and power numeric', async () => {
+    const session = await loginTestUser(app);
+    const response = await download(session, '/api/v1/exports/customers?format=xlsx');
+
+    expect(response.status).toBe(200);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(response.body);
+    const worksheet = workbook.getWorksheet('Pelanggan');
+
+    expect(worksheet).toBeDefined();
+    expect(worksheet.getCell('B2').value).toBe('520100000099');
+    expect(String(worksheet.getCell('B2').value)).toHaveLength(12);
+    expect(worksheet.getCell('C2').value).toBe("'=1+1");
+    expect(worksheet.getCell('D2').value).toBe("'+B1");
+    expect(worksheet.getCell('E2').value).toBe('1.300');
+    expect(worksheet.getCell('F2').value).toBe(1300);
+    expect(worksheet.getCell('G2').value).toBe("'-Alamat pelanggan");
+    expect(worksheet.getCell('H2').value).toBe("'@FEEDER-01");
+  });
+});
+
 describe('guest export provenance timestamps', () => {
   it('keeps parsed, raw, and synchronized timestamps distinct in CSV', async () => {
     await createTestUser();
@@ -177,11 +267,13 @@ describe('guest export provenance timestamps', () => {
     const rows = parseCsvRows(response.body);
     expect(rows[0][1]).toBe('Waktu Kunjungan');
     expect(rows[0][2]).toBe('Waktu Kunjungan Asli');
-    expect(rows[0][8]).toBe('Waktu Sinkronisasi');
+    expect(rows[0][4]).toBe('Nama Petugas');
+    expect(rows[0][9]).toBe('Waktu Sinkronisasi');
     expect(rows[1][1]).toBe('2026-11-26T08:30:00.000Z');
     expect(rows[1][2]).toBe('26 November 2026 08:30 WIB');
-    expect(rows[1][8]).toBe('2026-11-26T09:00:00.000Z');
-    expect(rows[1][1]).not.toBe(rows[1][8]);
+    expect(rows[1][4]).toBe('Petugas ULP');
+    expect(rows[1][9]).toBe('2026-11-26T09:00:00.000Z');
+    expect(rows[1][1]).not.toBe(rows[1][9]);
   });
 
   it('keeps parsed, raw, and synchronized timestamps distinct in XLSX', async () => {
@@ -202,11 +294,13 @@ describe('guest export provenance timestamps', () => {
     expect(worksheet).toBeDefined();
     expect(worksheet.getCell('B1').value).toBe('Waktu Kunjungan');
     expect(worksheet.getCell('C1').value).toBe('Waktu Kunjungan Asli');
-    expect(worksheet.getCell('I1').value).toBe('Waktu Sinkronisasi');
+    expect(worksheet.getCell('E1').value).toBe('Nama Petugas');
+    expect(worksheet.getCell('J1').value).toBe('Waktu Sinkronisasi');
     expect(worksheet.getCell('B2').value).toBe('2026-11-26T08:30:00.000Z');
     expect(worksheet.getCell('C2').value).toBe('26 November 2026 08:30 WIB');
-    expect(worksheet.getCell('I2').value).toBe('2026-11-26T09:00:00.000Z');
-    expect(worksheet.getCell('B2').value).not.toBe(worksheet.getCell('I2').value);
+    expect(worksheet.getCell('E2').value).toBe('Petugas ULP');
+    expect(worksheet.getCell('J2').value).toBe('2026-11-26T09:00:00.000Z');
+    expect(worksheet.getCell('B2').value).not.toBe(worksheet.getCell('J2').value);
   });
 });
 
@@ -339,6 +433,70 @@ describe('export resource guards', () => {
     expect(response.body.error.details).toEqual({ maxBytes: 64 });
 
     await waitForExportTempCleanup(tempBaseline);
+  });
+
+  it('rejects a customer population above the row ceiling without a partial file', async () => {
+    const session = await loginTestUser(app);
+    const tempBaseline = listExportTempDirectories().length;
+    vi.spyOn(Customer, 'countDocuments').mockResolvedValueOnce(
+      exportService.MAX_EXPORT_ROWS + 1,
+    );
+
+    const response = await requestJson(
+      session,
+      '/api/v1/exports/customers?format=csv',
+    );
+
+    expect(response.status).toBe(422);
+    expect(response.headers['content-type']).toContain('application/json');
+    expect(response.headers['content-disposition']).toBeUndefined();
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    await waitForExportTempCleanup(tempBaseline);
+  });
+
+  it('rejects a guest population above the row ceiling without a partial file', async () => {
+    const session = await loginTestUser(app);
+    const tempBaseline = listExportTempDirectories().length;
+    vi.spyOn(GuestVisit, 'countDocuments').mockResolvedValueOnce(
+      exportService.MAX_EXPORT_ROWS + 1,
+    );
+
+    const response = await requestJson(
+      session,
+      '/api/v1/exports/guests?format=csv',
+    );
+
+    expect(response.status).toBe(422);
+    expect(response.headers['content-type']).toContain('application/json');
+    expect(response.headers['content-disposition']).toBeUndefined();
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    await waitForExportTempCleanup(tempBaseline);
+  });
+
+  it('rejects a transformer export above the shared row ceiling without a partial file', async () => {
+    const session = await loginTestUser(app);
+    const tempBaseline = listExportTempDirectories().length;
+    const originalRows = exportService.transformerExportRows;
+    exportService.transformerExportRows = async function* oversizedTransformerRows() {
+      for (let index = 0; index <= exportService.MAX_EXPORT_ROWS; index += 1) {
+        yield [index];
+      }
+    };
+
+    try {
+      const response = await requestJson(
+        session,
+        '/api/v1/exports/transformers?format=csv&view=semua&period=wbp',
+      );
+
+      expect(response.status).toBe(422);
+      expect(response.headers['content-type']).toContain('application/json');
+      expect(response.headers['content-disposition']).toBeUndefined();
+      expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    } finally {
+      exportService.transformerExportRows = originalRows;
+      await waitForExportTempCleanup(tempBaseline);
+    }
   });
 
   it('keeps serving exports that stay inside the byte ceiling', async () => {

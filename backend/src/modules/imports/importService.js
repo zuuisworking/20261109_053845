@@ -13,6 +13,8 @@ const importStagingService = require('./importStagingService');
 const AppError = require('../../shared/errors/AppError');
 const { parseCapacityKva } = require('../../shared/utils/capacityParser');
 const { normalizeNameKey } = require('../../shared/utils/nameKey');
+const { normalizeCustomerAddress } = require('../../shared/utils/customerAddress');
+const { deriveCustomerJenisFromTariff } = require('../../shared/utils/customerJenis');
 const {
   CUSTOMER_NAME_MAX_LENGTH,
   TRANSFORMER_NAME_MAX_LENGTH,
@@ -50,6 +52,7 @@ const CUSTOMER_HEADER_ALIASES = {
   address: ['alamat', 'address', 'alamat_pelanggan'],
   tariff: ['tarif', 'tariff'],
   power: ['daya', 'power', 'power_va', 'daya_va'],
+  feeder: ['penyulang', 'feeder', 'feeder_name', 'kode_penyulang', 'id_penyulang'],
 };
 
 const TRANSFORMER_HEADER_ALIASES = {
@@ -1189,7 +1192,8 @@ class ImportService {
       const name = cellText(row, mapping.name);
       const tariff = cellText(row, mapping.tariff);
       const powerRaw = cellText(row, mapping.power);
-      const address = cellText(row, mapping.address);
+      const address = normalizeCustomerAddress(cellText(row, mapping.address));
+      const feeder = cellText(row, mapping.feeder);
       const errors = [];
 
       const data = {
@@ -1205,6 +1209,7 @@ class ImportService {
         data.powerVa = null;
       }
       if (mapping.address >= 0) data.address = address || null;
+      if (mapping.feeder >= 0) data.feeder = feeder || null;
 
       if (!customerId) {
         errors.push(makeIssue('customerId', 'REQUIRED', 'ID Pelanggan wajib diisi.'));
@@ -1543,7 +1548,7 @@ class ImportService {
 
   customerFingerprint(existing, incoming) {
     const fingerprint = {};
-    const fields = ['name', 'tariff', 'power', 'powerVa', 'address'];
+    const fields = ['name', 'tariff', 'power', 'powerVa', 'address', 'feeder'];
     for (const field of fields) {
       if (!Object.prototype.hasOwnProperty.call(incoming, field)) continue;
       if (field === 'power') {
@@ -1593,6 +1598,13 @@ class ImportService {
     if (
       Object.prototype.hasOwnProperty.call(incoming, 'address') &&
       normalizeNullable(existing.address) !== normalizeNullable(incoming.address)
+    ) {
+      return false;
+    }
+
+    if (
+      Object.prototype.hasOwnProperty.call(incoming, 'feeder') &&
+      normalizeNullable(existing.feeder) !== normalizeNullable(incoming.feeder)
     ) {
       return false;
     }
@@ -2383,11 +2395,17 @@ class ImportService {
         name: data.name,
         ...provenance,
       };
-      for (const field of ['tariff', 'powerVa', 'address']) {
+      for (const field of ['tariff', 'powerVa', 'address', 'feeder']) {
         if (Object.prototype.hasOwnProperty.call(data, field)) fields[field] = data[field];
       }
       if (Object.prototype.hasOwnProperty.call(data, 'power')) {
         fields.powerRaw = data.power;
+      }
+      // Turunkan jenis (Prabayar/Pascabayar) dari tarif ketika kolom tarif ada,
+      // sehingga pelanggan impor mendapat kategori yang benar. Kolom tarif yang
+      // tidak hadir tidak mengubah jenis tersimpan.
+      if (Object.prototype.hasOwnProperty.call(data, 'tariff')) {
+        fields.jenis = deriveCustomerJenisFromTariff(data.tariff);
       }
       return fields;
     }

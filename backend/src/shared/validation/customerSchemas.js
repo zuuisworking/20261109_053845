@@ -3,8 +3,10 @@ const {
   CUSTOMER_TARIFF_MAX_LENGTH,
   CUSTOMER_POWER_RAW_MAX_LENGTH,
   CUSTOMER_ADDRESS_MAX_LENGTH,
+  CUSTOMER_FEEDER_MAX_LENGTH,
   MAX_POWER_VA,
 } = require('../constants/domainLimits');
+const { CUSTOMER_JENIS_VALUES } = require('../utils/customerJenis');
 
 const nullableStringSchema = (maxLength) => ({
   anyOf: [
@@ -31,6 +33,12 @@ const customerWriteSchema = {
       pattern: '.*\\S.*',
     },
     tariff: nullableStringSchema(CUSTOMER_TARIFF_MAX_LENGTH),
+    jenis: {
+      anyOf: [
+        { type: 'string', enum: CUSTOMER_JENIS_VALUES },
+        { type: 'null' },
+      ],
+    },
     power: nullableStringSchema(CUSTOMER_POWER_RAW_MAX_LENGTH),
     powerVa: {
       anyOf: [
@@ -39,6 +47,7 @@ const customerWriteSchema = {
       ],
     },
     address: nullableStringSchema(CUSTOMER_ADDRESS_MAX_LENGTH),
+    feeder: nullableStringSchema(CUSTOMER_FEEDER_MAX_LENGTH),
   },
 };
 
