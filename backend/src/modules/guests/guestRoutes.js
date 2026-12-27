@@ -8,6 +8,10 @@ router.use(authMiddleware);
 router.use(requireRole('admin', 'superadmin'));
 
 router.get('/', (req, res, next) => guestController.getGuests(req, res, next));
+router.get(
+  '/:id/image/:index',
+  (req, res, next) => guestController.getGuestImage(req, res, next),
+);
 router.post(
   '/sync',
   guestSyncRateLimiter,

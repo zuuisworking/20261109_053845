@@ -33,4 +33,47 @@ describe('Kontrak sinkronisasi tamu', () => {
     expect(String(init.body)).not.toContain('customUrl');
     expect(String(init.body)).not.toContain('http');
   });
+
+  it('mengenormalisasi hitungan foto dan membuang kode internal dari ringkasan', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: {
+            totalFetched: 4,
+            fetchedCount: 4,
+            insertedCount: 1,
+            duplicateCount: 3,
+            duplicateSkipped: 3,
+            duplicatesInFile: 0,
+            existingDuplicateCount: 3,
+            invalidCount: 0,
+            rejectedCount: 0,
+            invalidRows: [],
+            invalidRowsTruncated: false,
+            imageFetchedCount: 4,
+            imageStoredCount: 1,
+            imageFailedCount: 2,
+            imageSkippedCount: 1,
+            imageDeferredCount: 1,
+            imageErrorCode: 'IMAGE_STORAGE_ERROR',
+            lastSyncTime: '2026-11-27T00:00:00.000Z',
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await api.syncGuests();
+
+    expect(result.data).toMatchObject({
+      imageFetchedCount: 4,
+      imageStoredCount: 1,
+      imageFailedCount: 2,
+      imageSkippedCount: 1,
+      imageDeferredCount: 1,
+    });
+    expect(result.data).not.toHaveProperty('imageErrorCode');
+    expect(JSON.stringify(result.data)).not.toContain('IMAGE_STORAGE_ERROR');
+  });
 });

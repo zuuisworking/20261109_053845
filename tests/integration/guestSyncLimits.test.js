@@ -127,7 +127,13 @@ describe('Guest synchronization resource limits', () => {
 
       // Exactly one upstream request and one database operation.
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(String(fetchMock.mock.calls[0][0])).toBe(UPSTREAM_URL);
+      const upstreamRequestUrl = new URL(String(fetchMock.mock.calls[0][0]));
+      expect(upstreamRequestUrl.origin + upstreamRequestUrl.pathname).toBe(
+        UPSTREAM_URL
+      );
+      expect(upstreamRequestUrl.searchParams.get('token')).toBe(
+        config.googleFormListToken
+      );
       expect(await GuestVisit.countDocuments({})).toBe(1);
 
       // Every caller receives the same successful result.
@@ -319,7 +325,13 @@ describe('Guest synchronization resource limits', () => {
 
       // Only the server-configured endpoint is contacted.
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(String(fetchMock.mock.calls[0][0])).toBe(UPSTREAM_URL);
+      const upstreamRequestUrl = new URL(String(fetchMock.mock.calls[0][0]));
+      expect(upstreamRequestUrl.origin + upstreamRequestUrl.pathname).toBe(
+        UPSTREAM_URL
+      );
+      expect(upstreamRequestUrl.searchParams.get('token')).toBe(
+        config.googleFormListToken
+      );
       expect(await GuestVisit.countDocuments({})).toBe(1);
     } finally {
       config.googleFormUrl = originalUrl;

@@ -23,6 +23,22 @@ class GuestController {
       next(err);
     }
   }
+
+  async getGuestImage(req, res, next) {
+    try {
+      const image = await guestService.getGuestImage(req.params.id, req.params.index);
+      res.set('Content-Type', image.mimeType);
+      res.set('Cache-Control', 'private, no-store');
+      res.set('Content-Disposition', `inline; filename="${image.filename}"`);
+      res.sendFile(image.absolutePath, { dotfiles: 'deny' }, (error) => {
+        if (error) {
+          next(error);
+        }
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
 }
 
 module.exports = new GuestController();
