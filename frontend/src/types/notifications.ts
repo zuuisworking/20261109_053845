@@ -5,7 +5,6 @@ export interface AppNotification {
 }
 
 export interface ConfirmNotification {
-  title: string;
   message: string;
   confirmLabel?: string;
   onConfirm: () => void;

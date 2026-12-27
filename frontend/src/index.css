@@ -39,20 +39,14 @@
   }
 }
 
-.pulse-dot {
-  width: 18px;
-  height: 18px;
-  background-color: #ED1C24;
-  border-radius: 50%;
-  box-shadow: 0 0 0 0 rgba(237, 28, 36, 0.7);
-  animation: pulse 1.5s infinite;
-}
-
-@keyframes pulse {
-  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(237, 28, 36, 0.7); }
-  70% { transform: scale(1); box-shadow: 0 0 0 15px rgba(237, 28, 36, 0); }
-  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(237, 28, 36, 0); }
-}
+/*
+ * Urutan lapisan (root stacking context):
+ *   10   header tabel lengket (`thead sticky top-0 z-10`)
+ *   20   sidebar
+ *   30   header aplikasi + dropdown profil (`Header.tsx`)
+ *   2000 dialog aplikasi (`ModalOverlay.tsx`), selalu di atas seluruh layer
+ *         Leaflet (tile 200, overlay 400, marker 600, popup 700, control 1000)
+ */
 
 ::-webkit-scrollbar {
   width: 6px;

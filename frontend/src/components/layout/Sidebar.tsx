@@ -1,33 +1,45 @@
 import React from 'react';
 
+export type SidebarPage = 'dashboard' | 'trafo' | 'pelanggan' | 'tamu';
+
 interface SidebarProps {
   collapsed: boolean;
-  activePage: 'dashboard' | 'trafo' | 'pelanggan';
-  activeTrafoView: 'semua' | 'pincang' | 'overload';
-  onNavigatePage: (page: 'dashboard' | 'trafo' | 'pelanggan') => void;
-  onNavigateTrafoView: (view: 'semua' | 'pincang' | 'overload') => void;
+  activePage: SidebarPage;
+  onNavigatePage: (page: SidebarPage) => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
-  collapsed,
-  activePage,
-  activeTrafoView,
-  onNavigatePage,
-  onNavigateTrafoView,
-}) => {
-  const [trafoMenuOpen, setTrafoMenuOpen] = React.useState(true);
+interface NavItem {
+  page: SidebarPage;
+  href: string;
+  label: string;
+  icon: string;
+}
 
-  const toggleTrafoMenu = (e: React.MouseEvent) => {
-    e.preventDefault();
-    setTrafoMenuOpen(!trafoMenuOpen);
-  };
+/**
+ * Navigasi utama aplikasi.
+ *
+ * `Manajemen Trafo` sengaja menjadi satu entri tanpa submenu: filter
+ * Semua/Pincang/Overload berada di dalam halaman `TransformerManagementView`
+ * sehingga tidak ada duplikasi filter di dua tempat.
+ *
+ * Data pelanggan dan daftar tamu adalah dua dataset terpisah. Pelanggan
+ * dikelola operator, sedangkan tamu berasal dari Google Form dan hanya
+ * dapat diperbarui melalui sinkronisasi.
+ */
+const NAV_ITEMS: NavItem[] = [
+  { page: 'dashboard', href: '#dashboard', label: 'Dashboard SIGAP', icon: 'fa-chart-pie' },
+  { page: 'trafo', href: '#trafo', label: 'Manajemen Trafo', icon: 'fa-bolt' },
+  { page: 'pelanggan', href: '#pelanggan', label: 'Data Pelanggan', icon: 'fa-users' },
+  { page: 'tamu', href: '#tamu', label: 'Daftar Tamu', icon: 'fa-clipboard-user' },
+];
 
+export const Sidebar: React.FC<SidebarProps> = ({ collapsed, activePage, onNavigatePage }) => {
   return (
     <aside
       id="sidebar"
       className={`${
-        collapsed ? 'w-20' : 'w-64'
-      } bg-gradient-to-b from-[#005b82] to-[#00A2E9] text-white flex flex-col transition-all duration-300 shadow-xl z-20`}
+        collapsed ? 'w-20' : 'w-20 sm:w-64'
+      } bg-gradient-to-b from-[#005b82] to-[#00A2E9] text-white flex flex-col transition-all duration-300 shadow-xl z-20 shrink-0`}
     >
       {/* Brand Header */}
       <div className="p-4 flex items-center gap-3 border-b border-white/10">
@@ -35,7 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <img src="/logo_pln.png" alt="Logo PLN" className="w-full h-full object-contain" />
         </div>
         {!collapsed && (
-          <div className="overflow-hidden">
+          <div className="overflow-hidden hidden sm:block">
             <h1 className="font-bold text-lg leading-tight tracking-wider">SIGAP</h1>
             <p className="text-[10px] text-blue-100 font-medium tracking-widest">ULP LABUHAN</p>
           </div>
@@ -44,141 +56,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Navigation */}
       <nav className="flex-1 p-3 space-y-1.5 overflow-y-auto">
-        {/* Dashboard */}
-        <a
-          href="#dashboard"
-          onClick={(e) => {
-            e.preventDefault();
-            onNavigatePage('dashboard');
-          }}
-          aria-label="Dashboard SIGAP"
-          aria-current={activePage === 'dashboard' ? 'page' : undefined}
-          className={`flex items-center gap-3 px-3 py-3 rounded-xl font-medium transition-all cursor-pointer ${
-            activePage === 'dashboard'
-              ? 'bg-white/20 text-white shadow-sm'
-              : 'text-blue-100 hover:bg-white/10 hover:text-white'
-          }`}
-        >
-          <i className="fa-solid fa-chart-pie w-5 text-center text-lg" aria-hidden="true"></i>
-          {!collapsed && <span className="text-sm">Dashboard SIGAP</span>}
-        </a>
-
-        {/* Manajemen Trafo */}
-        <div>
-          <div
-            className={`flex items-center justify-between px-3 py-3 rounded-xl font-medium transition-all ${
-              activePage === 'trafo'
-                ? 'bg-white/20 text-white shadow-sm'
-                : 'text-blue-100 hover:bg-white/10 hover:text-white'
-            }`}
-          >
+        {NAV_ITEMS.map((item) => {
+          const isActive = activePage === item.page;
+          return (
             <a
-              href="#trafo"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigatePage('trafo');
+              key={item.page}
+              href={item.href}
+              onClick={(event) => {
+                event.preventDefault();
+                onNavigatePage(item.page);
               }}
-              aria-label="Manajemen Trafo"
-              aria-current={activePage === 'trafo' ? 'page' : undefined}
-              className="flex items-center gap-3 overflow-hidden cursor-pointer"
+              aria-label={item.label}
+              aria-current={isActive ? 'page' : undefined}
+              title={collapsed ? item.label : undefined}
+              className={`flex items-center gap-3 px-3 py-3 rounded-xl font-medium transition-all cursor-pointer ${
+                isActive
+                  ? 'bg-white/20 text-white shadow-sm'
+                  : 'text-blue-100 hover:bg-white/10 hover:text-white'
+              }`}
             >
-              <i className="fa-solid fa-bolt w-5 text-center text-lg" aria-hidden="true"></i>
-              {!collapsed && <span className="text-sm">Manajemen Trafo</span>}
+              <i className={`fa-solid ${item.icon} w-5 text-center text-lg`} aria-hidden="true"></i>
+              {!collapsed && <span className="text-sm hidden sm:inline">{item.label}</span>}
             </a>
-            {!collapsed && (
-              <button
-                type="button"
-                onClick={toggleTrafoMenu}
-                aria-label={trafoMenuOpen ? 'Sembunyikan submenu Manajemen Trafo' : 'Tampilkan submenu Manajemen Trafo'}
-                aria-controls="trafo-submenu"
-                aria-expanded={trafoMenuOpen}
-                className="p-1 hover:bg-white/10 rounded cursor-pointer"
-              >
-                <i
-                  aria-hidden="true"
-                  className={`fa-solid fa-chevron-down text-xs transition-transform duration-200 ${
-                    trafoMenuOpen ? 'rotate-180' : ''
-                  }`}
-                ></i>
-              </button>
-            )}
-          </div>
-
-          {/* Submenu */}
-          {!collapsed && trafoMenuOpen && (
-            <div id="trafo-submenu" className="pl-9 pr-2 py-1 space-y-1">
-              <button
-                type="button"
-                aria-current={activePage === 'trafo' && activeTrafoView === 'semua' ? 'page' : undefined}
-                onClick={() => {
-                  onNavigatePage('trafo');
-                  onNavigateTrafoView('semua');
-                }}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  activePage === 'trafo' && activeTrafoView === 'semua'
-                    ? 'bg-white/20 text-white'
-                    : 'text-blue-100 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                Semua Data Trafo
-              </button>
-              <button
-                type="button"
-                aria-current={activePage === 'trafo' && activeTrafoView === 'pincang' ? 'page' : undefined}
-                onClick={() => {
-                  onNavigatePage('trafo');
-                  onNavigateTrafoView('pincang');
-                }}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  activePage === 'trafo' && activeTrafoView === 'pincang'
-                    ? 'bg-white/20 text-white'
-                    : 'text-blue-100 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                Data Trafo Pincang
-              </button>
-              <button
-                type="button"
-                aria-current={activePage === 'trafo' && activeTrafoView === 'overload' ? 'page' : undefined}
-                onClick={() => {
-                  onNavigatePage('trafo');
-                  onNavigateTrafoView('overload');
-                }}
-                className={`w-full text-left py-1.5 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  activePage === 'trafo' && activeTrafoView === 'overload'
-                    ? 'bg-white/20 text-white'
-                    : 'text-blue-100 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                Data Trafo Overload
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Data Pelanggan & Tamu */}
-        <a
-          href="#pelanggan"
-          onClick={(e) => {
-            e.preventDefault();
-            onNavigatePage('pelanggan');
-          }}
-          aria-label="Data Pelanggan"
-          aria-current={activePage === 'pelanggan' ? 'page' : undefined}
-          className={`flex items-center gap-3 px-3 py-3 rounded-xl font-medium transition-all cursor-pointer ${
-            activePage === 'pelanggan'
-              ? 'bg-white/20 text-white shadow-sm'
-              : 'text-blue-100 hover:bg-white/10 hover:text-white'
-          }`}
-        >
-          <i className="fa-solid fa-users w-5 text-center text-lg" aria-hidden="true"></i>
-          {!collapsed && <span className="text-sm">Data Pelanggan</span>}
-        </a>
+          );
+        })}
       </nav>
 
       {/* Footer / Version */}
       {!collapsed && (
-        <div className="p-4 border-t border-white/10 text-center text-[11px] text-blue-100/70">
+        <div className="p-4 border-t border-white/10 text-center text-[11px] text-blue-100/70 hidden sm:block">
           <p>SIGAP ULP LABUHAN</p>
           <p className="text-[10px]">v1.0.0 &copy; PLN 2026</p>
         </div>

@@ -1,7 +1,15 @@
 import { useRef } from 'react';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import type { AppNotification } from '../../types/notifications';
+import { ModalOverlay } from '../ModalOverlay';
 
+/**
+ * Dialog notifikasi sistem.
+ *
+ * Shell mengikuti ground truth `.temp/sigap/SIGAP ULP LABUHAN.html`
+ * (`#modal-notif`): ikon lingkaran + judul di kiri, pesan, lalu tombol
+ * `Mengerti` di kanan.
+ */
 interface ModalNotifProps {
   notification: AppNotification | null;
   onClose: () => void;
@@ -14,7 +22,7 @@ export default function ModalNotif({ notification, onClose }: ModalNotifProps) {
   if (!notification) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 fade-in">
+    <ModalOverlay>
       <div
         ref={dialogRef}
         role="dialog"
@@ -22,28 +30,34 @@ export default function ModalNotif({ notification, onClose }: ModalNotifProps) {
         aria-labelledby="notification-title"
         aria-describedby="notification-message"
         tabIndex={-1}
-        className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl text-center transform scale-100 transition-all"
+        className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 fade-in border border-gray-100"
       >
-        <div className="w-14 h-14 bg-blue-50 text-plnBlue rounded-full flex items-center justify-center mx-auto mb-4 border border-blue-100 text-xl shadow-inner">
-          <i className="fa-solid fa-circle-info" aria-hidden="true"></i>
+        <div className="flex items-center space-x-3 mb-3 border-b pb-3">
+          <div className="w-10 h-10 rounded-full bg-blue-50 text-plnBlue flex items-center justify-center text-lg flex-shrink-0">
+            <i className="fa-solid fa-circle-check" aria-hidden="true"></i>
+          </div>
+          <h3 id="notification-title" className="text-base font-bold text-gray-800">
+            {notification.title}
+          </h3>
         </div>
-        <h3 id="notification-title" className="text-lg font-bold text-gray-800 mb-2">
-          {notification.title}
-        </h3>
+
         <div
           id="notification-message"
-          className="text-sm text-gray-600 whitespace-pre-line leading-relaxed max-h-64 overflow-y-auto mb-6"
+          className="text-sm text-gray-600 whitespace-pre-line leading-relaxed max-h-64 overflow-y-auto"
         >
           {notification.message}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full py-2.5 bg-plnBlue hover:bg-[#008ecf] text-white font-semibold rounded-xl transition-all shadow-md active:scale-95 cursor-pointer"
-        >
-          Mengerti
-        </button>
+
+        <div className="flex justify-end pt-4 border-t mt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2 text-sm font-bold text-white bg-plnBlue hover:bg-plnDark rounded-xl shadow cursor-pointer"
+          >
+            Mengerti
+          </button>
+        </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

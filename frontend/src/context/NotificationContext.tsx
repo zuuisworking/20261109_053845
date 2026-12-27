@@ -5,12 +5,7 @@ import type { AppNotification, ConfirmNotification } from '../types/notification
 
 interface NotificationContextType {
   showNotif: (title: string, message: string, type?: AppNotification['type']) => void;
-  showConfirm: (
-    title: string,
-    message: string,
-    onConfirm: () => void,
-    confirmLabel?: string,
-  ) => void;
+  showConfirm: (message: string, onConfirm: () => void, confirmLabel?: string) => void;
   closeNotif: () => void;
   closeConfirm: () => void;
 }
@@ -27,13 +22,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const closeNotif = () => setNotification(null);
 
-  const showConfirm = (
-    title: string,
-    message: string,
-    onConfirm: () => void,
-    confirmLabel?: string,
-  ) => {
-    setConfirmation({ title, message, onConfirm, confirmLabel });
+  const showConfirm = (message: string, onConfirm: () => void, confirmLabel?: string) => {
+    setConfirmation({ message, onConfirm, confirmLabel });
   };
 
   const closeConfirm = () => setConfirmation(null);

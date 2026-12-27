@@ -95,29 +95,28 @@ export function Header({
   };
 
   return (
-    <header className="h-16 bg-white border-b border-gray-200/80 flex items-center justify-between px-6 z-10 shrink-0">
-      <div className="flex items-center gap-4">
+    // `z-30` elevating the header (and the profile dropdown inside it) above the
+    // sticky table headers (`thead sticky top-0 z-10`). Without this the dropdown
+    // is painted underneath the sticky header row because both compete in the
+    // root stacking context and the table comes later in the DOM.
+    <header className="h-16 bg-white border-b border-gray-200/80 flex items-center justify-between px-4 sm:px-6 z-30 shrink-0">
+      <div className="flex items-center gap-4 min-w-0 flex-1">
         <button
           type="button"
           onClick={onToggleSidebar}
           aria-controls="sidebar"
           aria-expanded={!sidebarCollapsed}
           aria-label={sidebarCollapsed ? 'Tampilkan navigasi sidebar' : 'Sembunyikan navigasi sidebar'}
-          className="text-gray-500 hover:text-[#00A2E9] p-1.5 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
+          className="hidden sm:block text-gray-500 hover:text-[#00A2E9] p-1.5 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
         >
           <i className="fa-solid fa-bars text-lg" aria-hidden="true"></i>
         </button>
-        <h2 id="page-title" className="text-xl font-bold text-gray-800">
+        <h2 id="page-title" className="text-lg sm:text-xl font-bold text-gray-800 truncate" title={pageTitle}>
           {pageTitle}
         </h2>
       </div>
 
-      <div className="flex items-center gap-4">
-        <div className="flex items-center gap-2 bg-gray-50 border border-gray-200/70 px-3 py-1.5 rounded-full text-xs font-semibold text-gray-600">
-          <span className="pulse-dot" aria-hidden="true"></span>
-          <span>Live Monitoring</span>
-        </div>
-
+      <div className="flex items-center gap-4 shrink-0">
         <div className="relative" ref={dropdownRef}>
           <button
             ref={triggerRef}

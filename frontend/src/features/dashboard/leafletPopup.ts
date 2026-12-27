@@ -1,7 +1,8 @@
 import type { MapPoint } from '../../types';
+import { MARKER_STATUS_LABELS, classifyMarkerStatus } from './markerStatus';
 
 const STATUS_LABELS: Record<MapPoint['recommendationStatus'], string> = {
-  unknown: 'Belum dapat dinilai',
+  unknown: 'Belum dapat Dinilai',
   normal: 'Normal',
   warning: 'Waspada',
   critical: 'Kritis',
@@ -37,6 +38,12 @@ export function createTrafoPopupContent(
 
   appendDetailRow(popupContent, 'Penyulang', point.feeder, 'mb-0.5');
   appendDetailRow(popupContent, 'Kapasitas', point.capacity, 'mb-0.5');
+  appendDetailRow(
+    popupContent,
+    'Status Trafo',
+    MARKER_STATUS_LABELS[classifyMarkerStatus(point)],
+    'mb-0.5',
+  );
   appendDetailRow(
     popupContent,
     'Status Analisis',

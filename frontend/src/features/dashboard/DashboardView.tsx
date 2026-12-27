@@ -4,11 +4,13 @@ import { api } from '../../services/api';
 import type { DashboardData, Period } from '../../types';
 import { getAnalysisPresentation, getTransformerAnalysis } from '../transformers/analysis';
 import { LeafletMap } from './LeafletMap';
+import { MARKER_LEGEND, MARKER_STATUS_COLORS } from './markerStatus';
 
 interface DashboardViewProps {
   onOpenDetailModal: (trafoId: string) => void;
   onNavigateToTrafoView: (view: 'semua' | 'pincang' | 'overload') => void;
   onNavigateToPelanggan: () => void;
+  onNavigateToTamu: () => void;
 }
 
 const EMPTY_DASHBOARD: DashboardData = {
@@ -31,6 +33,7 @@ export function DashboardView({
   onOpenDetailModal,
   onNavigateToTrafoView,
   onNavigateToPelanggan,
+  onNavigateToTamu,
 }: DashboardViewProps) {
   const { showNotif } = useNotification();
   const [dashboard, setDashboard] = useState<DashboardData>(EMPTY_DASHBOARD);
@@ -107,7 +110,7 @@ export function DashboardView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-5">
         <div
           role="button"
           tabIndex={0}
@@ -202,18 +205,41 @@ export function DashboardView({
           className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-center justify-between group"
         >
           <div>
-            <p className="text-xs font-bold text-[#00B4CB] uppercase tracking-wider mb-1">
-              Pelanggan & Tamu
+            <p className="text-xs font-bold text-plnBlue uppercase tracking-wider mb-1">
+              Total Pelanggan
             </p>
-            <h3 className="text-2xl font-black text-gray-800 group-hover:text-[#00B4CB] transition-colors">
+            <h3 className="text-2xl font-black text-gray-800 group-hover:text-plnBlue transition-colors">
               {loading ? '...' : counts.pelanggan.toLocaleString('id-ID')}
             </h3>
             <p className="text-[11px] text-gray-400 mt-1">
-              {counts.tamu.toLocaleString('id-ID')} Data Tamu GForm
+              Data pelanggan terdaftar di ULP Labuhan
+            </p>
+          </div>
+          <div className="w-12 h-12 bg-blue-50 text-plnBlue rounded-2xl flex items-center justify-center text-xl shadow-inner group-hover:scale-110 transition-transform">
+            <i className="fa-solid fa-users" aria-hidden="true"></i>
+          </div>
+        </div>
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onNavigateToTamu}
+          onKeyDown={activateCard(onNavigateToTamu)}
+          className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all cursor-pointer flex items-center justify-between group"
+        >
+          <div>
+            <p className="text-xs font-bold text-[#00B4CB] uppercase tracking-wider mb-1">
+              Daftar Tamu
+            </p>
+            <h3 className="text-2xl font-black text-gray-800 group-hover:text-[#00B4CB] transition-colors">
+              {loading ? '...' : counts.tamu.toLocaleString('id-ID')}
+            </h3>
+            <p className="text-[11px] text-gray-400 mt-1">
+              Tamu dinas tercatat via Google Form
             </p>
           </div>
           <div className="w-12 h-12 bg-teal-50 text-[#00B4CB] rounded-2xl flex items-center justify-center text-xl shadow-inner group-hover:scale-110 transition-transform">
-            <i className="fa-solid fa-users" aria-hidden="true"></i>
+            <i className="fa-solid fa-clipboard-user" aria-hidden="true"></i>
           </div>
         </div>
       </div>
@@ -241,6 +267,23 @@ export function DashboardView({
           <div className="flex-1 w-full" style={{ minHeight: '400px' }}>
             <LeafletMap points={dashboard.mapPoints} onSelectTrafo={onOpenDetailModal} />
           </div>
+
+          <ul
+            aria-label={`Legenda status marker peta periode ${period.toUpperCase()}`}
+            className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-gray-500"
+          >
+            {MARKER_LEGEND.map((entry) => (
+              <li key={entry.status} className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="w-2.5 h-2.5 rounded-full inline-block"
+                  style={{ backgroundColor: MARKER_STATUS_COLORS[entry.status].fill }}
+                />
+                <span>{entry.label}</span>
+              </li>
+            ))}
+            <li className="text-gray-400">Periode {period.toUpperCase()}</li>
+          </ul>
         </div>
 
         <div className="space-y-6">

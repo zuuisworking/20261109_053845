@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { ModalErrorAlert } from '../ModalErrorAlert';
 import { api } from '../../services/api';
+import { ModalOverlay } from '../ModalOverlay';
 
 interface Props {
   onClose: () => void;
@@ -62,7 +63,7 @@ export default function ModalPassword({ onClose, onSaved }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 fade-in">
+    <ModalOverlay>
       <div
         ref={dialogRef}
         role="dialog"
@@ -184,6 +185,6 @@ export default function ModalPassword({ onClose, onSaved }: Props) {
           </form>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

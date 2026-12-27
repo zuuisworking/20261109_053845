@@ -57,13 +57,16 @@ describe('Dashboard envelope', () => {
       ),
     );
     vi.stubGlobal('fetch', fetchMock);
+    const onNavigateToPelanggan = vi.fn();
+    const onNavigateToTamu = vi.fn();
 
     render(
       <NotificationProvider>
         <DashboardView
           onOpenDetailModal={vi.fn()}
           onNavigateToTrafoView={vi.fn()}
-          onNavigateToPelanggan={vi.fn()}
+          onNavigateToPelanggan={onNavigateToPelanggan}
+          onNavigateToTamu={onNavigateToTamu}
         />
       </NotificationProvider>,
     );
@@ -73,10 +76,18 @@ describe('Dashboard envelope', () => {
     expect(screen.getByText('17')).toBeInTheDocument();
     expect(screen.getByText('7')).toBeInTheDocument();
     expect(screen.getByText('68.742')).toBeInTheDocument();
-    expect(screen.getByText('321 Data Tamu GForm')).toBeInTheDocument();
+    expect(screen.getByText('Total Pelanggan')).toBeInTheDocument();
+    expect(screen.getByText('321')).toBeInTheDocument();
+    expect(screen.getByText('Daftar Tamu')).toBeInTheDocument();
+    expect(screen.getByText('Tamu dinas tercatat via Google Form')).toBeInTheDocument();
     expect(screen.getByTestId('leaflet-map')).toHaveTextContent('Peta: 1 titik');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/dashboard?period=wbp');
+
+    await user.click(screen.getByText('Total Pelanggan'));
+    await user.click(screen.getByText('Daftar Tamu'));
+    expect(onNavigateToPelanggan).toHaveBeenCalledTimes(1);
+    expect(onNavigateToTamu).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole('button', { name: 'LWBP' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));

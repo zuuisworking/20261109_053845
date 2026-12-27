@@ -3,13 +3,29 @@ import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { ModalErrorAlert } from '../ModalErrorAlert';
 import { api } from '../../services/api';
 import type { ExportDataset, ExportFormat, Period, TransformerView } from '../../types';
+import { ModalOverlay } from '../ModalOverlay';
 
+/**
+ * Dialog ekspor data.
+ *
+ * Shell mengikuti ground truth `.temp/sigap/SIGAP ULP LABUHAN.html`: judul
+ * dengan ikon, garis pemisah, isi form, lalu footer `Batal` dan aksi utama.
+ *
+ * Data trafo, pelanggan, dan tamu diekspor melalui endpoint terpisah. Target
+ * awal diberikan oleh halaman pemanggil melalui `defaultTarget`.
+ */
 interface Props {
   defaultTarget?: ExportDataset;
   defaultTrafoView?: TransformerView;
   defaultPeriod?: Period;
   onClose: () => void;
 }
+
+const TARGET_OPTIONS: Array<{ value: ExportDataset; label: string }> = [
+  { value: 'trafo', label: 'Trafo' },
+  { value: 'pelanggan', label: 'Pelanggan' },
+  { value: 'tamu', label: 'Tamu' },
+];
 
 export default function ModalExport({
   defaultTarget = 'trafo',
@@ -47,46 +63,45 @@ export default function ModalExport({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 fade-in">
+    <ModalOverlay>
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-modal-title"
         tabIndex={-1}
-        className="bg-white rounded-2xl w-full shadow-2xl"
-        style={{ maxWidth: 440 }}
+        className="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 fade-in border border-gray-100"
       >
-        <div className="flex items-center justify-between p-5 border-b border-gray-100">
-          <h3 id="export-modal-title" className="font-bold text-gray-800 flex items-center gap-2">
-            <i className="fas fa-file-export text-plnBlue" aria-hidden="true" />
+        <div className="flex justify-between items-center mb-4 border-b pb-3">
+          <h3 id="export-modal-title" className="text-lg font-bold text-gray-800">
+            <i className="fa-solid fa-file-export text-plnBlue mr-2" aria-hidden="true"></i>
             Export Data
           </h3>
           <button
             type="button"
             aria-label="Tutup modal export"
-            className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-all cursor-pointer"
+            className="text-gray-400 hover:text-gray-600 text-xl font-bold cursor-pointer"
             onClick={onClose}
           >
-            <i className="fas fa-times" aria-hidden="true" />
+            &times;
           </button>
         </div>
 
-        <div className="p-5 space-y-5">
+        <div className="space-y-4">
           <fieldset>
             <legend className="text-sm font-medium text-gray-700 mb-2">Data yang diekspor</legend>
             <div className="flex gap-4 flex-wrap">
-              {(['trafo', 'pelanggan', 'tamu'] as const).map((item) => (
-                <label key={item} className="flex items-center gap-2 cursor-pointer text-sm">
+              {TARGET_OPTIONS.map((item) => (
+                <label key={item.value} className="flex items-center gap-2 cursor-pointer text-sm">
                   <input
                     type="radio"
                     name="target"
-                    value={item}
-                    checked={target === item}
-                    onChange={() => setTarget(item)}
+                    value={item.value}
+                    checked={target === item.value}
+                    onChange={() => setTarget(item.value)}
                     className="accent-plnBlue"
                   />
-                  <span className="capitalize">{item === 'trafo' ? 'Trafo' : item === 'pelanggan' ? 'Pelanggan' : 'Tamu'}</span>
+                  <span>{item.label}</span>
                 </label>
               ))}
             </div>
@@ -149,10 +164,10 @@ export default function ModalExport({
 
           <ModalErrorAlert message={error} />
 
-          <div className="flex gap-3 justify-end pt-1">
+          <div className="flex justify-end space-x-3 pt-4 border-t">
             <button
               type="button"
-              className="px-5 py-2.5 border border-gray-200 text-gray-700 rounded-xl font-medium text-sm hover:bg-gray-50 transition-all cursor-pointer"
+              className="px-4 py-2 text-sm text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl cursor-pointer"
               onClick={onClose}
               disabled={loading}
             >
@@ -160,7 +175,7 @@ export default function ModalExport({
             </button>
             <button
               type="button"
-              className="px-5 py-2.5 bg-plnBlue hover:bg-[#008ecf] text-white rounded-xl font-semibold text-sm transition-all shadow-md active:scale-95 cursor-pointer disabled:opacity-60"
+              className="px-5 py-2 text-sm font-bold text-white bg-plnBlue hover:bg-plnDark rounded-xl shadow cursor-pointer disabled:opacity-60"
               onClick={handleExport}
               disabled={loading}
             >
@@ -177,6 +192,6 @@ export default function ModalExport({
           </div>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

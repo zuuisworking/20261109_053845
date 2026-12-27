@@ -9,7 +9,18 @@ import type {
   ImportPreview,
   ImportRow,
 } from '../../types';
+import { ModalOverlay } from '../ModalOverlay';
 
+/**
+ * Dialog import data.
+ *
+ * Shell mengikuti ground truth `.temp/sigap/SIGAP ULP LABUHAN.html`: judul
+ * dengan ikon, garis pemisah, isi form, lalu footer aksi.
+ *
+ * Target `trafo` dan `pelanggan` sengaja dipisahkan agar file pelanggan tidak
+ * pernah dikirim sebagai data trafo (atau sebaliknya). Halaman pemanggil
+ * menentukan target awal melalui `defaultTarget`.
+ */
 interface Props {
   defaultTarget?: DatasetType;
   onClose: () => void;
@@ -32,7 +43,11 @@ const STATUS_LABEL: Record<string, string> = {
   rejected: 'Ditolak',
 };
 
-export default function ModalImportPreview({ defaultTarget = 'trafo', onClose, onImported }: Props) {
+export default function ModalImportPreview({
+  defaultTarget = 'trafo',
+  onClose,
+  onImported,
+}: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewRequestRef = useRef(0);
@@ -230,36 +245,36 @@ export default function ModalImportPreview({ defaultTarget = 'trafo', onClose, o
   );
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 fade-in">
+    <ModalOverlay>
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="import-modal-title"
         tabIndex={-1}
-        className="bg-white rounded-2xl w-full shadow-2xl overflow-hidden"
+        className="bg-white rounded-2xl shadow-2xl w-full p-6 fade-in border border-gray-100 overflow-hidden"
         style={{ maxWidth: preview ? 900 : 480, maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}
       >
-        <div className="flex items-center justify-between p-5 border-b border-gray-100 flex-shrink-0">
-          <h3 id="import-modal-title" className="font-bold text-gray-800 flex items-center gap-2">
-            <i className="fas fa-file-import text-plnBlue" aria-hidden="true" />
-            Import Data
+        <div className="flex justify-between items-center mb-4 border-b pb-3 flex-shrink-0">
+          <h3 id="import-modal-title" className="text-lg font-bold text-gray-800">
+            <i className="fa-solid fa-file-import text-plnBlue mr-2" aria-hidden="true"></i>
+            Import Data {target === 'pelanggan' ? 'Pelanggan' : 'Trafo'}
           </h3>
           <button
             type="button"
             aria-label="Tutup modal import"
             onClick={closeModal}
             disabled={committing}
-            className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="text-gray-400 hover:text-gray-600 text-xl font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <i className="fas fa-times" aria-hidden="true" />
+            &times;
           </button>
         </div>
 
-        <div className="p-5 space-y-4 overflow-y-auto flex-1">
+        <div className="space-y-4 overflow-y-auto flex-1">
           <fieldset>
-            <legend className="text-sm font-medium text-gray-700 mb-2">Target data:</legend>
-            <div className="flex gap-4 items-center">
+            <legend className="text-sm font-medium text-gray-700 mb-2">Target data</legend>
+            <div className="flex gap-4 items-center flex-wrap">
               {(['trafo', 'pelanggan'] as const).map((item) => (
                 <label key={item} className="flex items-center gap-2 cursor-pointer text-sm">
                   <input
@@ -284,7 +299,7 @@ export default function ModalImportPreview({ defaultTarget = 'trafo', onClose, o
                     className="accent-plnBlue"
                     disabled={committing}
                   />
-                  <span className="capitalize">{item === 'trafo' ? 'Trafo' : 'Pelanggan'}</span>
+                  <span>{item === 'trafo' ? 'Trafo' : 'Pelanggan'}</span>
                 </label>
               ))}
             </div>
@@ -359,7 +374,11 @@ export default function ModalImportPreview({ defaultTarget = 'trafo', onClose, o
                     onChange={(event) => setMappingText(event.target.value)}
                     disabled={committing}
                     rows={3}
-                    placeholder='{"name":"Kode Trafo"}'
+                    placeholder={
+                      target === 'pelanggan'
+                        ? '{"customerId":"ID Pelanggan","name":"Nama"}'
+                        : '{"name":"Kode Trafo"}'
+                    }
                     className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm text-gray-700 font-mono disabled:opacity-60"
                   />
                   <p className="text-xs text-gray-400">
@@ -461,11 +480,11 @@ export default function ModalImportPreview({ defaultTarget = 'trafo', onClose, o
             </>
           )}
 
-          <div className="flex gap-3 justify-end pt-1 flex-wrap">
+          <div className="flex justify-end space-x-3 pt-4 border-t flex-wrap">
             {preview && (
               <button
                 type="button"
-                className="px-4 py-2.5 border border-gray-200 text-gray-700 rounded-xl font-medium text-sm hover:bg-gray-50 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                className="px-4 py-2 text-sm text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 disabled={committing}
                 onClick={() => {
                   invalidatePendingRequests();
@@ -485,7 +504,7 @@ export default function ModalImportPreview({ defaultTarget = 'trafo', onClose, o
             )}
             <button
               type="button"
-              className="px-4 py-2.5 border border-gray-200 text-gray-700 rounded-xl font-medium text-sm hover:bg-gray-50 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="px-4 py-2 text-sm text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               onClick={closeModal}
               disabled={committing}
             >
@@ -494,7 +513,7 @@ export default function ModalImportPreview({ defaultTarget = 'trafo', onClose, o
             {!preview ? (
               <button
                 type="button"
-                className="px-5 py-2.5 bg-plnBlue hover:bg-[#008ecf] text-white rounded-xl font-semibold text-sm transition-all shadow-md active:scale-95 cursor-pointer disabled:opacity-60"
+                className="px-5 py-2 text-sm font-bold text-white bg-plnBlue rounded-xl shadow cursor-pointer disabled:opacity-60"
                 onClick={handlePreview}
                 disabled={loading || !file}
               >
@@ -511,7 +530,7 @@ export default function ModalImportPreview({ defaultTarget = 'trafo', onClose, o
             ) : (
               <button
                 type="button"
-                className="px-5 py-2.5 bg-plnBlue hover:bg-[#008ecf] text-white rounded-xl font-semibold text-sm transition-all shadow-md active:scale-95 cursor-pointer disabled:opacity-60"
+                className="px-5 py-2 text-sm font-bold text-white bg-plnBlue rounded-xl shadow cursor-pointer disabled:opacity-60"
                 onClick={handleCommit}
                 disabled={committing || !canCommit}
               >
@@ -529,6 +548,6 @@ export default function ModalImportPreview({ defaultTarget = 'trafo', onClose, o
           </div>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

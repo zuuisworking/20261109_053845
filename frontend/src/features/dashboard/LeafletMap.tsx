@@ -5,7 +5,7 @@ import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import type { MapPoint } from '../../types';
-import { createTrafoPopupContent } from './leafletPopup';
+import { createTrafoMarker } from './markerLayers';
 
 delete (L.Icon.Default.prototype as unknown as { _getIconUrl?: () => string })._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -72,24 +72,9 @@ export function LeafletMap({ points, onSelectTrafo }: LeafletMapProps) {
       const [lon, lat] = coordinates;
       if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
 
-      const popupContent = createTrafoPopupContent(point, onSelectTrafo);
-      const layer = useCanvasMarkers
-        ? L.circleMarker([lat, lon], {
-            radius: 4,
-            color: '#005b82',
-            fillColor: '#00A2E9',
-            fillOpacity: 0.8,
-            opacity: 0.9,
-            weight: 1,
-          })
-        : L.marker([lat, lon], {
-            keyboard: false,
-            riseOnHover: false,
-          });
-
-      layer.bindPopup(popupContent);
-      layer.addTo(map);
-      validLayers.push(layer);
+      const marker = createTrafoMarker(point, lat, lon, onSelectTrafo, useCanvasMarkers);
+      marker.layer.addTo(map);
+      validLayers.push(marker.layer);
     });
 
     if (validLayers.length > 0) {

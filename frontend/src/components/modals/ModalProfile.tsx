@@ -4,6 +4,7 @@ import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import { ModalErrorAlert } from '../ModalErrorAlert';
 import { api } from '../../services/api';
 import type { User } from '../../types';
+import { ModalOverlay } from '../ModalOverlay';
 
 interface ModalProfileProps {
   onClose: () => void;
@@ -99,7 +100,7 @@ export default function ModalProfile({ onClose, onSaved }: ModalProfileProps) {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 fade-in">
+    <ModalOverlay>
       <div
         ref={dialogRef}
         role="dialog"
@@ -216,6 +217,6 @@ export default function ModalProfile({ onClose, onSaved }: ModalProfileProps) {
           </div>
         </form>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

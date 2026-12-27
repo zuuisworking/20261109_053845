@@ -11,6 +11,40 @@ const FOCUSABLE_SELECTOR = [
 
 const modalStack: symbol[] = [];
 
+/**
+ * Penguncian scroll halaman.
+ *
+ * Dialog aplikasi tidak boleh membiarkan konten di belakang layar ikut
+ * ter-scroll. Nilai `overflow` dokumen disimpan saat modal pertama dibuka dan
+ * dipulihkan kembali setelah modal terakhir ditutup, sehingga modal yang
+ * ditumpuk (mis. konfirmasi di atas dialog utama) tidak.me-reset lock.
+ */
+let scrollLockCount = 0;
+let previousBodyOverflow = '';
+let previousBodyPaddingRight = '';
+
+function lockDocumentScroll(): void {
+  if (scrollLockCount === 0) {
+    previousBodyOverflow = document.body.style.overflow;
+    previousBodyPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    document.body.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) {
+      document.body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+  }
+  scrollLockCount += 1;
+}
+
+function unlockDocumentScroll(): void {
+  if (scrollLockCount === 0) return;
+  scrollLockCount -= 1;
+  if (scrollLockCount === 0) {
+    document.body.style.overflow = previousBodyOverflow;
+    document.body.style.paddingRight = previousBodyPaddingRight;
+  }
+}
+
 export function useModalAccessibility(
   dialogRef: RefObject<HTMLElement | null>,
   onClose: () => void,
@@ -33,6 +67,7 @@ export function useModalAccessibility(
     const isTopModal = () => modalStack[modalStack.length - 1] === token;
 
     modalStack.push(token);
+    lockDocumentScroll();
 
     if (isTopModal()) {
       const focusable = dialog?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
@@ -76,6 +111,7 @@ export function useModalAccessibility(
       if (stackIndex >= 0) modalStack.splice(stackIndex, 1);
 
       document.removeEventListener('keydown', handleKeyDown);
+      unlockDocumentScroll();
       if (wasTopModal) {
         previouslyFocused?.focus({ preventScroll: true });
       }

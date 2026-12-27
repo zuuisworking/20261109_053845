@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider, useNotification } from './context/NotificationContext';
 
-import { Sidebar } from './components/layout/Sidebar';
+import { Sidebar, type SidebarPage } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { LoginPage } from './features/auth/LoginPage';
 import { DashboardView } from './features/dashboard/DashboardView';
 import { TransformerManagementView } from './features/transformers/TransformerManagementView';
-import { CustomerAndGuestView } from './features/customers/CustomerAndGuestView';
+import { CustomerManagementView } from './features/customers/CustomerManagementView';
+import { GuestView } from './features/guests/GuestView';
 
 import { ModalDetailTrafo } from './components/modals/ModalDetailTrafo';
 import { ModalBebanTrafo } from './components/modals/ModalBebanTrafo';
@@ -20,9 +21,16 @@ import ModalPassword from './components/modals/ModalPassword';
 import ModalProfile from './components/modals/ModalProfile';
 import ModalRegister from './components/modals/ModalRegister';
 
-import type { ExportDataset, Period, Transformer, Customer, TransformerView } from './types';
+import type {
+  Customer,
+  DatasetType,
+  ExportDataset,
+  Period,
+  Transformer,
+  TransformerView,
+} from './types';
 
-type ActivePage = 'dashboard' | 'trafo' | 'pelanggan';
+type ActivePage = SidebarPage;
 
 interface ExportContext {
   target: ExportDataset;
@@ -33,7 +41,8 @@ interface ExportContext {
 const PAGE_TITLE: Record<ActivePage, string> = {
   dashboard: 'Dashboard',
   trafo: 'Manajemen Trafo',
-  pelanggan: 'Data Pelanggan & Tamu',
+  pelanggan: 'Data Pelanggan',
+  tamu: 'Daftar Tamu',
 };
 
 function AppContent() {
@@ -55,7 +64,7 @@ function AppContent() {
   const [editPelanggan, setEditPelanggan] = useState<Customer | null>(null);
 
   const [showImport, setShowImport] = useState(false);
-  const [importTarget, setImportTarget] = useState<'trafo' | 'pelanggan'>('trafo');
+  const [importTarget, setImportTarget] = useState<DatasetType>('trafo');
   const [showExport, setShowExport] = useState(false);
   const [exportContext, setExportContext] = useState<ExportContext>({
     target: 'trafo',
@@ -83,7 +92,7 @@ function AppContent() {
     return <LoginPage />;
   }
 
-  const openImport = (target: 'trafo' | 'pelanggan') => {
+  const openImport = (target: DatasetType) => {
     setImportTarget(target);
     setShowImport(true);
   };
@@ -93,7 +102,12 @@ function AppContent() {
     setShowExport(true);
   };
 
-  const openCustomerExport = (target: ExportDataset) => {
+  const openCustomerExport = () => {
+    setExportContext({ target: 'pelanggan', trafoView: 'semua', period: 'wbp' });
+    setShowExport(true);
+  };
+
+  const openGuestExport = (target: ExportDataset) => {
     setExportContext({ target, trafoView: 'semua', period: 'wbp' });
     setShowExport(true);
   };
@@ -103,19 +117,26 @@ function AppContent() {
     setActivePage('trafo');
   };
 
+  const pageTitle =
+    activePage === 'trafo'
+      ? activeTrafoView === 'pincang'
+        ? 'Manajemen Trafo — Data Trafo Pincang (Incoming)'
+        : activeTrafoView === 'overload'
+          ? 'Manajemen Trafo — Data Trafo Overload (Incoming)'
+          : 'Manajemen Titik Trafo & Kapasitas ULP Labuhan'
+      : PAGE_TITLE[activePage];
+
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
       <Sidebar
         collapsed={sidebarCollapsed}
         activePage={activePage}
-        activeTrafoView={activeTrafoView}
         onNavigatePage={setActivePage}
-        onNavigateTrafoView={navigateToTrafoView}
       />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <Header
-          pageTitle={PAGE_TITLE[activePage]}
+          pageTitle={pageTitle}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={() => setSidebarCollapsed((collapsed) => !collapsed)}
           onOpenProfileModal={() => setShowProfile(true)}
@@ -124,12 +145,13 @@ function AppContent() {
           onOpenRegisterModal={() => setShowRegister(true)}
         />
 
-        <main style={{ flex: 1, overflow: 'auto' }}>
+        <main className="p-4 sm:p-6" style={{ flex: 1, overflow: 'auto' }}>
           {activePage === 'dashboard' && (
             <DashboardView
               onOpenDetailModal={setDetailTrafoId}
               onNavigateToTrafoView={navigateToTrafoView}
               onNavigateToPelanggan={() => setActivePage('pelanggan')}
+              onNavigateToTamu={() => setActivePage('tamu')}
             />
           )}
           {activePage === 'trafo' && (
@@ -148,7 +170,7 @@ function AppContent() {
             />
           )}
           {activePage === 'pelanggan' && (
-            <CustomerAndGuestView
+            <CustomerManagementView
               dataRevision={dataRevision}
               onOpenTambahModal={() => setTambahPelanggan(true)}
               onOpenEditModal={setEditPelanggan}
@@ -156,12 +178,16 @@ function AppContent() {
               onOpenExportModal={openCustomerExport}
             />
           )}
+          {activePage === 'tamu' && (
+            <GuestView onOpenExportModal={openGuestExport} />
+          )}
         </main>
       </div>
 
       <ModalDetailTrafo
         trafoId={detailTrafoId}
         onClose={() => setDetailTrafoId(null)}
+        onChanged={() => setDataRevision((revision) => revision + 1)}
         onOpenUkurBeban={(id) => {
           setDetailTrafoId(null);
           setBebanTrafoId(id);
@@ -170,6 +196,7 @@ function AppContent() {
 
       <ModalBebanTrafo
         trafoId={bebanTrafoId}
+        initialPeriod={activePeriod}
         onClose={() => setBebanTrafoId(null)}
         onSaved={() => {
           setBebanTrafoId(null);
@@ -181,10 +208,17 @@ function AppContent() {
         <ModalTambahEditTrafo
           mode="tambah"
           onClose={() => setTambahTrafo(false)}
-          onSaved={() => {
+          onSaved={(result) => {
             setTambahTrafo(false);
             setDataRevision((revision) => revision + 1);
-            showNotif('Berhasil', 'Trafo berhasil ditambahkan.');
+            if (result?.photoError) {
+              showNotif(
+                'Trafo Tersimpan, Foto Gagal',
+                `Data trafo berhasil disimpan, tetapi foto tidak dapat diunggah: ${result.photoError}`,
+              );
+            } else {
+              showNotif('Berhasil', 'Trafo berhasil ditambahkan.');
+            }
           }}
         />
       )}
@@ -194,10 +228,17 @@ function AppContent() {
           mode="edit"
           trafo={editTrafo}
           onClose={() => setEditTrafo(null)}
-          onSaved={() => {
+          onSaved={(result) => {
             setEditTrafo(null);
             setDataRevision((revision) => revision + 1);
-            showNotif('Berhasil', 'Data trafo berhasil diperbarui.');
+            if (result?.photoError) {
+              showNotif(
+                'Trafo Tersimpan, Foto Gagal',
+                `Data trafo berhasil diperbarui, tetapi foto tidak dapat diproses: ${result.photoError}`,
+              );
+            } else {
+              showNotif('Berhasil', 'Data trafo berhasil diperbarui.');
+            }
           }}
         />
       )}
