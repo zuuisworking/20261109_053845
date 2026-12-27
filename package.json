@@ -38,6 +38,9 @@
     "migrate:trafo": "node backend/src/database/migrateTrafo.js --dry-run",
     "migrate:transformer-name-keys": "node backend/src/database/migrateTransformerNameKeys.js --dry-run",
     "migrate:customers": "node backend/src/database/migrateCustomers.js --dry-run",
+    "migrate:customer-addresses": "node backend/src/database/migrateCustomerAddresses.js --dry-run",
+    "migrate:customer-categories": "node backend/src/database/migrateCustomerCategories.js --dry-run",
+    "migrate:guest-images": "node backend/src/database/migrateGuestImages.js --dry-run",
     "migrate:measurements": "node backend/src/database/migrateMeasurements.js --dry-run",
     "migrate:all": "node backend/src/database/migrateAll.js --dry-run"
   },
