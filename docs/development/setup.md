@@ -63,7 +63,7 @@ Ringkasnya:
 1. Form memiliki pertanyaan `Nama Tamu`, `Nama Petugas`, `No HP`, `ID Pelanggan`, `Keperluan`, dan satu file-upload opsional `Foto Dokumentasi`. `Nama Petugas` wajib untuk respons baru, tetapi backend tetap menerima respons lama yang tidak mengisinya.
 2. Script deployment mengembalikan top-level JSON array pada branch default, tetapi hanya setelah token `GOOGLE_FORM_LIST_TOKEN` tervalidasi.
 3. Script menyalin foto upload ke folder Drive private dan menyediakannya melalui branch `action=image` yang dilindungi token terpisah.
-4. Backend menarik foto, memvalidasi MIME/signature/ukuran (maksimum 2 MiB), menyimpannya ke `UPLOAD_DIR/guests`, dan hanya menampilkannya melalui `GET /api/v1/guests/:id/image` untuk admin/superadmin.
+4. Backend menarik foto, memvalidasi MIME/signature/ukuran (maksimum 5 MiB), menyimpannya ke `UPLOAD_DIR/guests`, dan hanya menampilkannya melalui `GET /api/v1/guests/:id/image` untuk admin/superadmin.
 
 Untuk menjalankan smoke test, ikuti urutan pada guide Apps Script: publikasikan versi baru deployment, jalankan `curl` dengan `GOOGLE_FORM_LIST_TOKEN` ke URL stabil, pastikan body diawali `[`, lalu tekan **Sinkronkan GForm** dari halaman **Daftar Tamu**. Sinkronisasi kedua harus menghasilkan `insertedCount: 0` dan `duplicateCount` yang bertambah.
 

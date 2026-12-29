@@ -2,7 +2,7 @@
 
 SIGAP ULP Labuhan is a web application for transformer asset management, Leaflet/OpenStreetMap visualization, electrical load analysis, customer master data, guest records, controlled imports/exports, and backend-only Google guest synchronization.
 
-> **Release status: NO-GO.** The repository implementation and evidence do not constitute production approval. Production-target migration rehearsal/approval and the seven unresolved HTML-name aliases remain mandatory blockers. The canonical Apps Script source, separate list/relay token contract, narrow Google redirect policy, and private guest-photo relay design are implemented in the repository, but the currently published Apps Script version is still older and unauthenticated. Operator approval, Script Property provisioning, publishing a protected deployment, and proving the real Google account's private Drive/photo path remain open. Production topology/configuration, MongoDB backup/restore rehearsal, a separate approved `uploads_data` image-volume backup/restore/retention plan, and production image scan/publication/deployment gates also remain open.
+> **Release status: NO-GO.** The repository implementation and evidence do not constitute production approval. Production-target migration rehearsal/approval and the seven unresolved HTML-name aliases remain mandatory blockers. The canonical Apps Script source, separate list/relay token contract, narrow Google redirect policy, and lazy guest-photo relay design are implemented in the repository, and a protected Apps Script deployment is published and has passed one real synthetic list/photo smoke test. Operator approval, production Script Property provisioning and rotation, and inspection of the original uploads' Drive sharing state remain open. Production topology/configuration, MongoDB backup/restore rehearsal, a separate approved `uploads_data` image-volume backup/restore/retention plan, and production image scan/publication/deployment gates also remain open.
 
 ## Architecture
 
@@ -74,14 +74,14 @@ The exact endpoint contract is in [docs/api/overview.md](docs/api/overview.md).
   replaced, and deleted through `POST|GET|DELETE /api/v1/transformers/:id/image`.
 - **Guest photos:** the optional `Foto Dokumentasi` Google Form upload accepts
   **multiple files**, so one response can carry several photos. The repository
-  Apps Script source copies every file into a Drive folder without requesting
-  public sharing, the backend pulls each through a token-protected relay and
-  stores a local copy, and only an authenticated `admin`/`superadmin` can read
-  a photo through `GET /api/v1/guests/:id/image/:index`. The `Daftar Tamu` table
-  shows a thumbnail (with a count badge) and a gallery preview with
-  prev/next navigation. Image bytes are never embedded in MongoDB and the API
-  returns no public Drive link. The actual target-account sharing state remains
-  unverified until operator inspection.
+  Apps Script source lists each file id lazily (no copy, no Drive work during
+  the list request); the backend pulls each original upload on demand through a
+  token-protected relay and stores a local copy of at most 5 MiB, and only an
+  authenticated `admin`/`superadmin` can read a photo through
+  `GET /api/v1/guests/:id/image/:index`. The `Daftar Tamu` table shows a
+  thumbnail (with a count badge) and a gallery preview with prev/next
+  navigation. Image bytes are never embedded in MongoDB and the API returns no
+  public Drive link.
 
 ## Google Form integration
 

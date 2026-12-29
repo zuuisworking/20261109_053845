@@ -340,10 +340,11 @@ Docker daemon, or the Mermaid parser, so this rerun did not repeat
 Mermaid syntax parsing; those remain historical evidence only. The available
 Markdown check resolved relative links, balanced fences, and confirmed that
 all Mermaid blocks are non-empty, but it is not a substitute for the Mermaid
-parser. This is current browser/repository evidence only. It does not publish
-a protected Apps Script deployment, prove private Drive behavior, approve
-production secrets or the upload-volume backup/retention plan, publish
-images, deploy, or approve release.
+parser. This is current browser/repository evidence only. A protected Apps
+Script deployment has been published and one real synthetic list/photo smoke
+test has passed, but this repository evidence does not approve production
+secrets or the upload-volume backup/retention plan, publish images, deploy, or
+approve release.
 
 ## 12. Evidence and sign-off
 

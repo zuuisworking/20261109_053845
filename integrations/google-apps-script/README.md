@@ -11,8 +11,8 @@ branches:
 2. **Image relay branch (`action=image`)** — returns one base64-encoded photo
    and is protected by a separate `GOOGLE_FORM_IMAGE_RELAY_TOKEN` secret.
 
-The script never writes to MongoDB and never creates a public sharing
-permission for the stored photos.
+The script never writes to MongoDB, never copies photos into a Drive folder, and
+never creates a public sharing permission for the photos.
 
 ## Canonical response contract
 
@@ -29,19 +29,24 @@ metadata:
 | `ID Pelanggan` | Answer to the question titled `ID Pelanggan`; empty when unanswered |
 | `Keperluan` | Answer to the question titled `Keperluan` |
 | `imageStatus` | `none`, `available`, or `failed` (aggregate across all photos) |
-| `images` | Array of `{ fileId, name, mimeType, size }`, one entry per uploaded photo; empty when there is no photo |
+| `images` | Array of `{ fileId }`, one entry per uploaded photo; empty when there is no photo |
 | `imageErrorCode` | Stable failure code when `imageStatus` is `failed` and no photo was stored |
 
 Question titles are case-sensitive. The script does not invent a customer ID
 or any other missing value.
 
 The `Foto Dokumentasi` file-upload question accepts **multiple files**, so one
-response can carry several photos; each is copied into the private Drive folder
-and listed under `images[].fileId`. The `image*` fields never take part in the
-backend fingerprint. A visit that was synchronized without a photo can
-therefore receive its photo in a later synchronization without creating a
-duplicate guest, and an individual photo that fails to relay does not discard
-the guest or the other photos.
+response can carry several photos. The list branch extracts each photo's Drive
+file id straight from the Form answer and lists them under `images[].fileId`
+**without any Drive work** — no bytes are read and no file is copied during the
+list request. The `image*` fields never take part in the backend fingerprint. A
+visit that was synchronized without a photo can therefore receive its photo in
+a later synchronization without creating a duplicate guest, and an individual
+photo that fails to relay does not discard the guest or the other photos.
+
+Photo bytes are fetched lazily: the backend calls the relay branch once per
+`images[].fileId` inside its own photo budget, and the relay reads the original
+Form upload on demand.
 
 ## 1. Prepare the bound Form
 
@@ -54,7 +59,7 @@ the guest or the other photos.
    - `Keperluan`
 3. Add one **file-upload** question titled `Foto Dokumentasi`, leave it
    optional, and turn on **Allow multiple files** so a visitor/officer can
-   attach more than one photo (the canonical script copies every file).
+   attach more than one photo (the canonical script lists every file id).
 4. Make `Nama Petugas` required for new Form responses. The backend still
    accepts an empty value for legacy responses so existing visits are not
    rejected.
@@ -64,8 +69,9 @@ the guest or the other photos.
    directory. `appsscript.json` is the manifest for the V8 runtime, the
    `Asia/Jakarta` project time zone, and the Form/Drive OAuth scopes. The
    script uses `https://www.googleapis.com/auth/drive` because the documented
-   `DriveApp.createFolder` and `Folder.createFile` methods require that scope;
-   review the permission prompt before authorizing.
+   `DriveApp.getFileById` method — used by the relay branch to read the
+   original Form upload — requires that scope; review the permission prompt
+   before authorizing.
 7. Save the project and grant the requested Form and Drive access when
    prompted.
 
@@ -77,7 +83,10 @@ the guest or the other photos.
 |---|---|---|
 | `GOOGLE_FORM_LIST_TOKEN` | Yes | Shared secret for the guest-list branch. The backend sends it as the `token` query parameter of the default branch. Use an independent random value of at least 32 characters. |
 | `GOOGLE_FORM_IMAGE_RELAY_TOKEN` | Yes, for the photo relay | Shared secret compared with the `token` query parameter of the `action=image` branch. Use a second, independent random value of at least 32 characters. |
-| `GOOGLE_FORM_IMAGE_FOLDER_ID` | No | Id of the private Drive folder that holds the photo copies. The script creates the folder on first use and stores its id here. |
+
+A former `GOOGLE_FORM_IMAGE_FOLDER_ID` property is no longer used: the script
+never copies photos into a Drive folder. If it is still set, it is simply
+ignored.
 
 Set the properties under **Project Settings → Script Properties**. The same
 values must be configured on the backend as `GOOGLE_FORM_LIST_TOKEN` and
@@ -94,7 +103,7 @@ issue, screenshot, or log.
 1. In Apps Script, select **Deploy → New deployment**.
 2. Select **Web app** as the deployment type.
 3. Set **Execute as** to the account that owns the Form. The script needs that
-   identity to read the Form upload and to own the private Drive folder.
+   identity to read the Form answers and the uploaded files behind them.
 4. Set **Who has access** to the level allowed by the deployment policy. The
    backend calls the deployment without an interactive Google login, so the
    deployment cannot require a per-user Google login.
@@ -204,9 +213,11 @@ Expected result: a JSON object with `mimeType`, `size`, and `base64`. A wrong
 or missing token returns `{"error":"UNAUTHORIZED"}`; an unknown file id
 returns `{"error":"FILE_NOT_FOUND"}`.
 
-Confirm that the Drive folder is still private: open the folder from the
-owning Google account and check that no sharing permission exists for the
-`SIGAP - Foto Tamu - Private` folder or for the files inside it.
+The relay reads the original upload in place; no copy is created. The photos
+keep whatever sharing state their original Google Drive storage has, so the
+only protection against unauthorized reads is the relay token plus the fact
+that `DriveApp` only reaches files the executing account can read. Do not
+share the underlying Form upload folder publicly.
 
 ### 4.3 Backend synchronization
 
@@ -229,29 +240,26 @@ than 5 MiB fail without inserting any guest row. The backend timeout remains
 ## 5. Account and operational notes
 
 - **Personal Gmail vs Workspace.** The photo branch needs the script to be
-  able to read the Form upload and to create a Drive folder. Verify that on the
-  actual account before release. If the account cannot provide a private
-  Drive folder for the script, keep the list branch and disable the photo
-  relay (`GOOGLE_FORM_IMAGE_RELAY_TOKEN` left empty) instead of falling back to
-  a public share link.
+  able to read the Form answers and the uploaded files behind them. Verify that
+  on the actual account before release. If the account cannot provide read
+  access to the uploads, keep the list branch and disable the photo relay
+  (`GOOGLE_FORM_IMAGE_RELAY_TOKEN` left empty) instead of falling back to a
+  public share link.
 - **OAuth scope.** `appsscript.json` requests the full
-  `https://www.googleapis.com/auth/drive` scope because `DriveApp.createFolder`
-  and `Folder.createFile` require it. Use an account that is dedicated to this
-  Form, review the authorization prompt, and re-check the granted scopes after
-  every manifest change.
+  `https://www.googleapis.com/auth/drive` scope because `DriveApp.getFileById`
+  requires it. Use an account that is dedicated to this Form, review the
+  authorization prompt, and re-check the granted scopes after every manifest
+  change.
 - **Quotas.** `form.getResponses()` reads every response on every call, and the
-  photo branch copies the upload bytes. Large guest books therefore increase
-  execution time; monitor the Apps Script execution log. The backend caps one
-  synchronization run at 50 relay attempts and a 30-second image-processing
-  window; deferred photos are retried by the next synchronization.
-- **File size.** The script and the backend both reject files above 2 MiB and
+  lazy list branch itself performs no Drive work; only the relay branch reads
+  upload bytes, once per photo, inside the backend's separate photo budget.
+  Large guest books therefore increase list execution time slowly; monitor the
+  Apps Script execution log. The backend caps one synchronization run at 50
+  relay attempts and a 30-second image-processing window; deferred photos are
+  retried by the next synchronization.
+- **File size.** The script and the backend both reject files above 5 MiB and
   accept JPEG, PNG, and WebP only. The MIME type is derived from the file
   signature, not from the upload metadata.
-- **Idempotent file names.** The stored Drive file name is derived from the
-  response id and a SHA-256 digest of the uploaded bytes, so repeated list
-  calls reuse the same file instead of creating duplicates. The script locks
-  the copy operation with `LockService` and reads `Folder.getFilesByName()` as
-  the documented `FileIterator` instead of an array.
 - **Rotation.** Rotating either token requires updating the Script Property and
   the matching backend environment value together. The backend treats a missing
   image-relay token as a failed photo relay, while a missing list token fails

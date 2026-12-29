@@ -103,9 +103,9 @@ The Google Apps Script payload contract is implemented in the repository and is
 described in [the Apps Script integration guide](../../integrations/google-apps-script/README.md).
 The list branch returns a top-level JSON array and requires the independent
 `GOOGLE_FORM_LIST_TOKEN`; the image branch requires the separate
-`GOOGLE_FORM_IMAGE_RELAY_TOKEN`. The currently published deployment is still
-the older unauthenticated version, and the actual private-Drive behavior of the
-deployed Google account still has to be proven with a real synthetic upload.
+`GOOGLE_FORM_IMAGE_RELAY_TOKEN`. A protected deployment is published and a real
+synthetic photo has been relayed and stored end to end; production secret
+provisioning, rotation, and approval remain operator-owned release gates.
 
 | Source/runtime input | Storage/API field | Type | Nullable | Validation/transformation |
 |---|---|---|---|---|
@@ -121,7 +121,7 @@ deployed Google account still has to be proven with a real synthetic upload.
 | synchronization time | `syncedAt` | Date | Yes in model | Set by the sync service; distinct from visit time |
 | canonical idempotency key | `syncFingerprint` | String | No | Version-2 SHA-256; unique; never derived from photo fields |
 | upstream photo state | `imageStatus` | String | No | Enum `none`, `available`, `failed` (aggregate across photos); model default `none` |
-| stored photos | `images` | Array | No | One entry per uploaded photo (the Form question allows multiple files); default `[]`. Each entry: `path` (relative, `guests/…`), `filename`, `originalName`, `mimeType` (`image/jpeg`, `image/png`, `image/webp`), `size` (≤ 2 MiB), `uploadedAt`, and internal `sourceFileId` (Drive file id; never exposed by the API) |
+| stored photos | `images` | Array | No | One entry per uploaded photo (the Form question allows multiple files); default `[]`. Each entry: `path` (relative, `guests/…`), `filename`, `originalName`, `mimeType` (`image/jpeg`, `image/png`, `image/webp`), `size` (≤ 5 MiB), `uploadedAt`, and internal `sourceFileId` (Drive file id; never exposed by the API) |
 | photo failure code | `imageErrorCode` | String | Yes | Stable upper-case code, for example `IMAGE_RELAY_TIMEOUT` or `IMAGE_STORAGE_ERROR`; never exposed by the API |
 
 The guest list response exposes `id`, `officerName`, `timestamp`, `timestampRaw`, `syncedAt`, `source`, `sourceRecordId`, `hasImage`, `imageCount`, `images` (each `{ url, name, mimeType, size }`), and `imageStatus`. It never exposes each photo's internal `sourceFileId`, `imageErrorCode`, the relay token, or a public Drive link.
@@ -135,7 +135,7 @@ is stored in MongoDB; the bytes live on the persistent upload volume.
 |---|---|---|---|
 | Avatar | `storage/uploads/avatars` | 2 MiB | Owning user or `superadmin` |
 | Transformer photo | `storage/uploads/transformers` | 5 MiB | Any authenticated session |
-| Guest photo | `storage/uploads/guests` | 2 MiB | `admin` or `superadmin` |
+| Guest photo | `storage/uploads/guests` | 5 MiB | `admin` or `superadmin` |
 
 Every stored path is relative to `UPLOAD_DIR`, uses a server-generated random
 filename, and is validated against path traversal before it is resolved or

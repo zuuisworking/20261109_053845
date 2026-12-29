@@ -1,6 +1,6 @@
 # Implemented External Integration Architecture — SIGAP ULP Labuhan
 
-**Status:** Repository integration implementation as reconciled on 16 December 2026. It describes the backend-only guest synchronization, the separately token-protected guest list and photo relay, and Leaflet/OpenStreetMap behavior. The repository contains the canonical Apps Script source, the token/response contract, and the narrow redirect policy. The currently published Apps Script version remains older and unauthenticated; publishing a protected version, proving the real Google account's Drive behavior, and running a real synthetic photo smoke test remain open operator gates.
+**Status:** Repository integration implementation as reconciled on 16 December 2026 and updated for the lazy photo relay on 29 December 2026. It describes the backend-only guest synchronization, the separately token-protected guest list and photo relay, and Leaflet/OpenStreetMap behavior. The repository contains the canonical Apps Script source, the token/response contract, and the narrow redirect policy. A protected Apps Script deployment is published and a real synthetic photo has been relayed and stored end to end; production secret provisioning, rotation, and approval remain operator-owned release gates.
 
 **Decision:** [ADR-0007](../decisions/ADR-0007-google-form-sync-integration.md)
 
@@ -13,7 +13,7 @@
 | Dependency | Direction | Browser exposure | Current boundary |
 |---|---|---|---|
 | Google Apps Script guest source | Backend fetches Google; Google does not write MongoDB directly | None | URL comes from server configuration; the canonical script source is in the repository, but the deployed version still has to be published and smoke-tested |
-| Google Drive private guest-photo folder | The repository Apps Script source is designed to copy a Form upload into a folder owned by the script account; the backend pulls bytes through the token-protected relay | None | The source requests no public share permission and the file id stays internal, but the actual target account's sharing state and permissions remain unverified until operator inspection |
+| Google Drive uploads behind the Form | The lazy list branch reads only the Form answer and extracts original Drive file ids; the backend pulls each original file's bytes on demand through the token-protected relay | None | The source requests no public share permission and the file id stays internal, but the originals keep their existing Drive sharing state, which remains an operator-owned inspection item |
 | OpenStreetMap tiles | Browser requests public tiles for map rendering | Tile URL only; no Google endpoint or credential | External availability and usage policy remain operational dependencies |
 
 The browser may know the OpenStreetMap tile URL required to render the map. It must not know the Google Apps Script endpoint, the list token, the relay token, a Google file id, the MongoDB URI, or any server secret.
@@ -69,15 +69,15 @@ sequenceDiagram
     participant Sync as Guest sync service
     participant Client as Outbound HTTP client
     participant GAS as Google Apps Script web app
-    participant Drive as Private Drive folder
+    participant Drive as Original Form upload (Drive)
     participant FS as Persistent upload volume
     participant DB as MongoDB guest_visits
 
     Sync->>Client: Read images[].fileId from the list payload (per photo)
     Client->>GAS: GET /exec?action=image&fileId=…&token=…
     GAS->>GAS: Compare token with Script Property
-    GAS->>Drive: Read private file bytes
-    Drive-->>GAS: Bytes (≤ 2 MiB)
+    GAS->>Drive: Read the original upload bytes
+    Drive-->>GAS: Bytes (≤ 5 MiB)
     GAS-->>Client: JSON {mimeType, size, base64}
     Client-->>Sync: Bounded base64 payload
     Sync->>Sync: Validate MIME, signature, and size
@@ -87,14 +87,17 @@ sequenceDiagram
 ```
 
 The relay branch is a separate response from the list branch so the guest list
-payload stays small. Each branch has its own shared token, and the repository
-script compares both tokens through fixed-size SHA-256 digests before serving
-the Form or Drive data. The tokens are never returned to the caller. The
-backend stores the bytes locally; the browser only ever loads
-`GET /api/v1/guests/:id/image`, which requires an authenticated `admin` or
-`superadmin` session. This is the implemented repository privacy path. The
-actual Drive folder and file permissions on the target Google account still
-require operator verification.
+payload stays small and performs no Drive work at all: it extracts each photo's
+file id from the Form answer and leaves byte transfer to the per-photo relay
+calls inside the backend's separate image budget. Each branch has its own
+shared token, and the repository script compares both tokens through
+fixed-size SHA-256 digests before serving the Form or Drive data. The tokens
+are never returned to the caller. The backend stores the bytes locally; the
+browser only ever loads `GET /api/v1/guests/:id/image`, which requires an
+authenticated `admin` or `superadmin` session. This is the implemented
+repository privacy path. The relay reads the original uploads in place, so the
+originals' existing Drive sharing state remains an operator-owned inspection
+item.
 
 ## 3. Configuration and outbound boundary
 
@@ -107,8 +110,8 @@ require operator verification.
 | Initial host allowlist | Exactly `script.google.com` with path `/macros/(s/)?<deployment-id>/exec` |
 | Redirect policy | At most two redirects; every destination must be either the approved Apps Script `exec` path on `script.google.com` or exactly `https://script.googleusercontent.com/macros/echo` on port 443 with a non-empty `user_content_key` query parameter (an optional `lib` parameter is tolerated), and without credentials, fragment, duplicate key, extra query key, or traversal segment |
 | Timeout | 10 seconds for the list request and at most 10 seconds for each relay request; one synchronization run processes at most 50 relay attempts within a strict 30-second image window, and every relay timeout is capped by the remaining window |
-| Maximum response | 5 MiB for the list response, 4 MiB for the base64 relay response; both are checked from `Content-Length` and while streaming |
-| Stored photo size | 2 MiB per guest photo, 5 MiB per transformer photo, 2 MiB per avatar |
+| Maximum response | 5 MiB for the list response, 8 MiB for the base64 relay response; both are checked from `Content-Length` and while streaming |
+| Stored photo size | 5 MiB per guest photo, 5 MiB per transformer photo, 2 MiB per avatar |
 | OpenStreetMap tile URL | Frontend public runtime/build configuration; contains no secret |
 
 The runtime accepts one inline or one file-backed source per token and rejects both forms together. The Compose contract forwards both `*_FILE` variables and mounts the operator-managed secrets directory read-only under `/run/secrets`; production still requires one list-token source and permits the relay-token source to remain absent.
@@ -130,7 +133,7 @@ The implemented upstream envelope is a JSON array. Each object is validated inde
 9. Source record ID is optional and preserved when supplied.
 10. Unknown fields are ignored rather than becoming canonical columns.
 11. Malformed records are counted/reported and are never replaced with a placeholder.
-12. Optional photo fields (`imageStatus`, the `images` array of `{ fileId, name, mimeType, size }`, and `imageErrorCode`) are validated separately from the visit fields. A response may carry multiple photos. They never influence `syncFingerprint`, so a photo cannot create or split a visit, and a per-photo relay/storage failure is isolated from the other photos and from the guest record.
+12. Optional photo fields (`imageStatus`, the `images` array of `{ fileId }`, and `imageErrorCode`) are validated separately from the visit fields. A response may carry multiple photos. The list payload carries no photo name, MIME type, or size; those are derived from the relay response when the backend fetches each photo. They never influence `syncFingerprint`, so a photo cannot create or split a visit, and a per-photo relay/storage failure is isolated from the other photos and from the guest record.
 
 The canonical Apps Script source is in
 [`integrations/google-apps-script`](../../integrations/google-apps-script/README.md).
@@ -207,7 +210,7 @@ flowchart LR
 4. Logs/responses contain counts and safe errors, not full guest datasets or upstream bodies.
 5. Guest/customer PII access, export, audit, and retention require the still-unapproved policy.
 6. The guest-sync route has a dedicated per-user/per-address rate limiter and single-flight coordination, so a request burst cannot multiply upstream calls or database writes.
-7. The repository guest-photo design avoids public sharing links: the Apps Script source requests no public permission, the relay branch requires its independent token, the backend stores a local copy, and the browser can read only that local copy through the authenticated admin endpoint. The real Drive sharing state and account-specific behavior remain unproven until an operator inspects the target folder and files and completes the synthetic smoke test.
+7. The repository guest-photo design avoids public sharing links: the Apps Script source requests no public permission and never copies photos, the relay branch requires its independent token, the backend stores a local copy, and the browser can read only that local copy through the authenticated admin endpoint. The relay reads the original uploads in place, so their existing Drive sharing state remains an operator-owned inspection item.
 8. The guest-list branch also requires its own shared token, so knowing the deployment URL is not enough to read guest PII.
 9. The list token, the relay token, and the upstream file id are never serialized into an API response, a log line, or an export file.
 
@@ -221,11 +224,9 @@ synchronization, private guest-photo storage and retrieval, guest-photo failure
 isolation, and the transformer photo upload/replace/delete lifecycle.
 
 They do not prove that the protected Apps Script deployment is reachable,
-approved, or compatible, and they do not prove that the Google account can
-read a Form file upload into a private Drive folder. The currently published
-Apps Script version remains the older unauthenticated deployment and does not
-expose the image branch; it must not be treated as the protected contract.
-Operator approval, Script Property provisioning, publication of a protected
-deployment, inspection of the real Drive sharing state, and a real synthetic
-upload are still required before the protected list or photo path can be
-declared proven.
+approved, or compatible, and they do not prove the real Google account's Drive
+behavior beyond the smoke test that has been run. A protected deployment is
+published and a real synthetic photo has been relayed and stored end to end,
+but operator approval, Script Property provisioning and rotation, and
+inspection of the real Drive sharing state on the original uploads remain
+required before the protected path can be declared production-proven.

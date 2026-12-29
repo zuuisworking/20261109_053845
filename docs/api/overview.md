@@ -753,12 +753,15 @@ Synchronization behavior:
 The upstream Apps Script exposes two branches on the same stable deployment URL:
 
 - the default branch returns the top-level JSON array of guest records, including
-  the optional `imageStatus` and `images` array (`{ fileId, name, mimeType,
-  size }` per uploaded photo), and requires the `GOOGLE_FORM_LIST_TOKEN` secret;
+  the optional `imageStatus` and `images` array (one `{ fileId }` entry per
+  uploaded photo), and requires the `GOOGLE_FORM_LIST_TOKEN` secret. The list
+  branch extracts those file ids from the Form answer with no Drive work, so
+  photo volume does not slow the list request;
 - the `action=image` branch returns one base64-encoded photo for a given
   `fileId` and requires the independent `GOOGLE_FORM_IMAGE_RELAY_TOKEN` secret.
   The backend calls it once per photo, so a guest with several photos is relayed
-  and stored photo by photo under the shared attempt/time budget.
+  and stored photo by photo under the shared attempt/time budget. The relay reads
+  the original Form upload in place; no copy is created in Drive.
 
 The list token is read only by the backend from `GOOGLE_FORM_LIST_TOKEN` or
 `GOOGLE_FORM_LIST_TOKEN_FILE` and must match the matching Apps Script Script
@@ -923,7 +926,7 @@ Alias writes are validated strictly: only `aliasName` (maximum 200 characters), 
 | Measurement | `period`, manual voltage and incoming values | Date/time and branch values | Non-negative finite values; period enum; unique transformer/period; full-replacement write |
 | Customer | `customerId`, `name` | `tariff`, `power`, `powerVa`, `address`, `feeder` | 12-digit customer ID; power agreement; no tariff/power default; full-replacement update |
 | Guest sync | Upstream guest name, phone, and purpose | Officer name, customer ID, and source date may be null | Strict upstream validation; no placeholder insertion |
-| Image upload | One `image` multipart part | None | JPEG/PNG/WebP only; declared MIME must match the magic bytes; transformer 5 MiB, guest 2 MiB |
+| Image upload | One `image` multipart part | None | JPEG/PNG/WebP only; declared MIME must match the magic bytes; transformer 5 MiB, guest 5 MiB |
 | Import | `file`, `kind`, `format` | `encoding`, `sheet`, `mapping` | Size/content/type checks; complete-row validation; source hash |
 | Alias | `aliasName`, `transformerId`, `reason` | None | Alias key unique; target transformer must exist |
 

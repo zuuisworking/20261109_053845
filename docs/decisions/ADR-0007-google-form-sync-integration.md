@@ -5,17 +5,19 @@
 Accepted — implemented in the repository and reconciled on 16 December 2026. The
 canonical Apps Script source, the narrow Google redirect policy, the separate
 list/relay token contract, and the private guest-photo relay design are part of
-the repository. The currently published Apps Script deployment is still the
-older unauthenticated version and must not be treated as protected. Operator
-approval, Script Property provisioning, publishing a protected deployment
-version, proving private Drive behavior for the actual Google account, and the
-real synthetic photo smoke test remain unresolved release gates. No successful
-external photo synchronization is claimed.
+the repository. Amended on 29 December 2026: the photo relay is lazy (the list
+branch extracts Drive file ids without any Drive work; the relay branch reads
+the original uploads in place instead of copying them into a private folder),
+the guest-photo limit is 5 MiB, and a protected deployment has been published
+and smoke-tested with a real synthetic photo. Operator approval, Script
+Property provisioning and rotation, and inspection of the original uploads'
+Drive sharing state remain operator-owned release gates.
 
 ## Date
 
 Originally 2026-11-26; implementation reconciliation 2026-11-27; redirect,
-photo-relay, and customer-page reconciliation 2026-12-16.
+photo-relay, and customer-page reconciliation 2026-12-16; lazy photo relay and
+5 MiB guest-photo amendment 2026-12-29.
 
 ## Context
 
@@ -124,19 +126,19 @@ The image codes used by that summary are internal guest-row diagnostics, not HTT
 ### 5. Private guest photo relay
 
 1. The Google Form has one optional file-upload question titled
-   `Foto Dokumentasi`. The repository Apps Script source is designed to copy
-   that upload into a dedicated Drive folder owned by the script account and
-   requests no public sharing permission. Whether that folder and its files
-   are actually private on the target Google account remains an operator
-   verification gate.
+   `Foto Dokumentasi`. The repository Apps Script source extracts the uploaded
+   files' Drive ids lazily and reads the originals in place during the relay; it
+   never copies photos into a folder and requests no public sharing permission.
+   Whether the original uploads are appropriately shared on the target Google
+   account remains an operator verification gate.
 2. The guest-list branch returns the top-level JSON array and requires the
    server-only `GOOGLE_FORM_LIST_TOKEN`. The same value is stored as the Apps
    Script Script Property of that name. A configured token must contain at
    least 32 characters, and production startup refuses to run without it.
 3. The list branch returns only internal metadata for the photo
-   (`imageStatus`, `imageFileId`, `imageName`, `imageMimeType`, `imageSize`).
-   The photo bytes are served by a separate `action=image` branch so the list
-   payload stays small.
+   (`imageStatus` and an `images` array of `{ fileId }`, one entry per uploaded
+   photo). The photo bytes are served by a separate `action=image` branch so
+   the list payload stays small and performs no Drive work.
 4. The relay branch requires a second, independent
    `GOOGLE_FORM_IMAGE_RELAY_TOKEN`, stored in the backend environment and the
    matching Apps Script Script Property. Reusing the list token is rejected by
@@ -144,7 +146,7 @@ The image codes used by that summary are internal guest-row diagnostics, not HTT
    are rotatable, and are never returned to the browser, written to logs, or
    embedded in the frontend bundle.
 5. The backend validates the relayed MIME type, the file signature, and the
-   size (2 MiB maximum), stores the bytes on the persistent upload volume, and
+   size (5 MiB maximum), stores the bytes on the persistent upload volume, and
    keeps only metadata in MongoDB. Image bytes are never embedded in MongoDB,
    and the repository design neither creates nor returns a public Drive link.
 6. The browser reads a stored photo only through `GET /guests/:id/image`,
@@ -180,7 +182,7 @@ The image codes used by that summary are internal guest-row diagnostics, not HTT
 
 ### Negative and operational
 
-- Synchronization depends on an external Apps Script deployment that still has to be approved, provisioned, published as a protected version, and smoke-tested for the actual Google account.
+- Synchronization depends on an external Apps Script deployment that has been published as a protected version and smoke-tested once for the actual Google account, but still requires operator approval, Script Property provisioning and rotation, and repeated smoke tests after every deployment change.
 - The backend must maintain and protect runtime configuration, including the independent list and relay tokens and any operator-managed file-backed secret paths.
 - Both tokens travel as query parameters because Google Apps Script does not expose a reliable custom-header mechanism for web-app requests; the URLs can therefore appear in Google-side request logs. The tokens must be treated as secrets with a defined rotation procedure.
 - Strict per-record validation can reject records that previously appeared as fallback data.

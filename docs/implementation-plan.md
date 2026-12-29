@@ -8,7 +8,7 @@
 
 **Contracts:** [API](api/overview.md), [schema](database/schema.md), [migration](database/migration.md), [architecture](architecture/overview.md), [testing](testing/strategy.md).
 
-> **NO-GO means:** production migration rehearsal/approval and the seven unresolved HTML-name aliases are not complete. The repository's Google Apps Script token/response contract is implemented, but operator approval, Script Property provisioning, protected deployment publication, and real synthetic Google/Drive verification remain open. Production topology/configuration, a production-approved MongoDB backup/restore rehearsal, a separate approved `uploads_data` image-volume backup/restore/retention plan, and production image scan/publication/deployment evidence also remain open. No production deployment or successful external operation is claimed.
+> **NO-GO means:** production migration rehearsal/approval and the seven unresolved HTML-name aliases are not complete. The repository's Google Apps Script token/response contract is implemented, a protected deployment is published, and one real synthetic list/photo smoke test has passed; production operator approval, Script Property provisioning and rotation, and inspection of the original uploads' Drive sharing state remain open. Production topology/configuration, a production-approved MongoDB backup/restore rehearsal, a separate approved `uploads_data` image-volume backup/restore/retention plan, and production image scan/publication/deployment evidence also remain open. No production deployment is claimed.
 
 ## 1. Scope and non-negotiable invariants
 
@@ -63,7 +63,7 @@ flowchart TD
     P2 -->|"Implemented"| S2["Security/runtime foundation"]
     P3 -->|"Implemented; isolated evidence"| S3["Migration/import engine"]
     P4 -->|"Implemented"| S4["Domain APIs/frontend"]
-    P5 -->|"Repository contract implemented; protected deployment/smoke open"| S5["Dashboard/integrations"]
+    P5 -->|"Contract implemented; deployment published & smoke-tested once"| S5["Dashboard/integrations"]
     P6 -->|"Repository gates pass; production evidence open"| S6["NO-GO"]
     P7 -->|"Local runtime passes; production gates open"| S7["NO-GO"]
 ```
@@ -75,7 +75,7 @@ flowchart TD
 | 2 | Runtime/data/security foundation | Implemented in the working tree | Production secret/config review remains open |
 | 3 | Encoding-aware migration/import | Implemented; isolated dry-run and identity evidence exist | Production-target rehearsal/approval is open |
 | 4 | Domain APIs/frontend | Implemented in the working tree | Production smoke/performance evidence is open |
-| 5 | Dashboard, import/export, Google integration | Repository token/response contract implemented with mocked/isolated evidence | Operator approval, Script Property provisioning, protected deployment publication, and real synthetic smoke evidence are open |
+| 5 | Dashboard, import/export, Google integration | Repository token/response contract implemented; protected deployment published and one real synthetic smoke test passed | Operator approval, production Script Property provisioning/rotation, and inspection of the original uploads' Drive sharing state are open |
 | 6 | System verification | Repository test/gate matrix exists and has current evidence | Backup/restore, production threat review, and release exceptions are open |
 | 7 | Containerized deployment/control | Docker/Compose/Nginx/CI/release artifacts exist; disposable local image build/runtime health passed | Production image scan/publication, topology, and deployment evidence remain open |
 
@@ -144,7 +144,7 @@ Gate G4 is supported by backend/frontend tests and the current Playwright eviden
 
 ### Phase 5 — Dashboard, imports/exports, and external integration
 
-**Status:** Repository contract and response handling implemented; external operator approval, protected deployment publication, and real synthetic smoke evidence remain open.
+**Status:** Repository contract and response handling implemented; a protected deployment is published and one real synthetic list/photo smoke test has passed. External operator approval, production Script Property provisioning/rotation, and inspection of the original uploads' Drive sharing state remain open.
 
 1. Dashboard summary, anomaly previews, and map data use the selected period and canonical transformer population.
 2. Import preview/commit UI is bound to the persisted job and one-time token.
@@ -152,10 +152,10 @@ Gate G4 is supported by backend/frontend tests and the current Playwright eviden
 4. Google synchronization is server-only, bounded, strict per record, fingerprint-idempotent, and inserts no fallback rows.
 5. Sync results distinguish fetched, inserted, duplicate-skipped, and rejected records.
 6. The Apps Script list and photo-relay branches use separate server-only tokens. The runtime enforces the minimum length, independence, production-list-token requirement, optional relay token, and inline/file-backed configuration contract.
-7. The repository Apps Script source and backend implement the narrow redirect policy, private-file relay design, local-copy storage, aggregate image budget, and per-image failure isolation/retry.
+7. The repository Apps Script source and backend implement the narrow redirect policy, lazy in-place photo relay design, local-copy storage, aggregate image budget, and per-image failure isolation/retry.
 8. Guest-photo bytes stay on the persistent upload volume, while MongoDB stores metadata only and the browser receives only the protected local-copy URL.
 
-Gate G5 remains open until the integration owner approves the response/deployment contract, provisions both Script Properties as applicable, publishes a protected deployment version, verifies real-account authentication enforcement and Drive permissions, and records a real synthetic list/photo smoke result. The repository implementation alone does not close that gate.
+Gate G5 remains open until the integration owner approves the response/deployment contract for production, provisions and rotates both Script Properties on the production host, verifies live authentication enforcement and the original uploads' Drive sharing state, and records a production synthetic list/photo smoke result. A protected deployment is published and one synthetic smoke test has passed, but the repository implementation alone does not close that gate.
 
 ### Phase 6 — System verification and release readiness
 
@@ -395,7 +395,7 @@ These are blockers or bounded product decisions, not assumed facts. Each has a s
 | ID | Decision required | Responsible role | Blocks | Safe current behavior |
 |---|---|---|---|---|
 | UD-01 | Approve a canonical transformer/alias for each of the seven unresolved HTML names | Data owner and operations owner | Measurement migration for 14 period records | Keep 7 names/14 records unresolved; attach only 46 names/92 eligible records |
-| UD-02 | Approve the Apps Script response/deployment contract; provision the Script Properties; publish a protected deployment version; verify live authentication enforcement and run a real synthetic list/photo smoke test | Integration owner and Google-account operator | Production protected guest sync | **Repository authentication/response contract implemented:** separate list/relay tokens, strict response handling, safe redirects, local photo storage, failure isolation, and fail-closed list behavior are in the tree. The published version remains older/unauthenticated; no protected deployment or successful external photo operation is claimed. |
+| UD-02 | Approve the Apps Script response/deployment contract for production; provision and rotate the Script Properties on the production host; verify live authentication enforcement and the original uploads' Drive sharing state; run a production synthetic list/photo smoke test | Integration owner and Google-account operator | Production protected guest sync | **Repository authentication/response contract implemented:** separate list/relay tokens, strict response handling, safe redirects, lazy in-place photo relay, local photo storage, failure isolation, and fail-closed list behavior are in the tree. A protected deployment is published and one real synthetic list/photo smoke test has passed; production approval and provisioning remain open. |
 | UD-03 | Select the production domain, DNS owner, VPS, firewall scope, and TLS renewal owner | Operations owner | Production deployment | Do not expose a production endpoint |
 | UD-04 | Select MongoDB topology, credentials, backup schedule, retention, and restore target | Operations owner and DBA role | Production data migration/operations | Use isolated non-production databases only |
 | UD-05 | Approve customer PII access, export, audit, and retention policy | Data governance owner | Production customer access/export | Restrict to minimum required role and do not expand exports |
@@ -415,7 +415,7 @@ The repository is not release-ready. The minimum release decision requires all o
 1. a reviewed, approved production-target migration dry run with exact key/count reconciliation;
 2. canonical transformer identity plus the unique `transformer_name_key_unique` index in the target;
 3. the seven unresolved names resolved or explicitly excluded;
-4. approved Google Apps Script response/deployment contract, provisioned Script Properties, a published protected deployment, verified live token enforcement/Drive permissions, and a real synthetic list/photo smoke result;
+4. approved Google Apps Script response/deployment contract for production, provisioned and rotated Script Properties, a published protected deployment (published; one synthetic smoke result recorded), verified live token enforcement and original-upload Drive sharing state, and a production synthetic list/photo smoke result;
 5. approved production topology, secrets, PII policy, MongoDB backup/restore rehearsal, separate `uploads_data` backup/restore/retention evidence, and release-control evidence;
 6. a clean root ESLint gate for the exact release-candidate revision; and
 7. approved production image digests/scans and a production-like deployment/rehearsal record.

@@ -1,7 +1,7 @@
 # Implemented System Architecture — SIGAP ULP Labuhan
 
 **Architecture status:** Repository implementation as reconciled on 16 December 2026, including the separate customer/guest pages and persistent avatar, transformer-photo, and guest-photo storage. It describes the backend, frontend, persistence, and integration boundaries implemented in this working tree. It does not claim production approval, a production migration, a successful deployment, or successful operation of an external service.
-**Release status:** **NO-GO** until the transformer identity migration and unresolved aliases are approved, a protected Google Apps Script deployment and real synthetic photo smoke test pass, the separate `uploads_data` backup/restore/retention plan is approved, and the remaining deployment/external gates in the [implementation plan](../implementation-plan.md) are closed.
+**Release status:** **NO-GO** until the transformer identity migration and unresolved aliases are approved, the protected Google Apps Script deployment is production-approved and re-verified (one published deployment and one real synthetic photo smoke test have passed), the separate `uploads_data` backup/restore/retention plan is approved, and the remaining deployment/external gates in the [implementation plan](../implementation-plan.md) are closed.
 **Contracts:** [API contract](../api/overview.md), [implemented schema](../database/schema.md), [migration guide](../database/migration.md), [Phase 0 audit](../audit/phase-0-audit.md).
 
 ## 1. Architecture truthfulness rule
@@ -41,7 +41,7 @@ flowchart TB
         OSM["OpenStreetMap tile service"]
         Form["Google Form\nGuest submissions and photo upload"]
         GAS["Google Apps Script web app\nToken-protected list/relay"]
-        Drive[("Private Google Drive folder\nUploaded guest photos")]
+        Drive[("Google Drive uploads\nOriginal guest photos")]
     end
 
     Admin -->|"HTTPS"| DNS
@@ -53,7 +53,7 @@ flowchart TB
     API -->|"Validated private image bytes"| Uploads
     Browser -->|"HTTPS tile requests"| OSM
     Form -->|"Guest records and uploaded photo"| GAS
-    GAS -->|"Copy upload into private folder"| Drive
+    GAS -->|"Lazy list: file ids only\nRelay: read original bytes"| Drive
     API -->|"Server-only bounded HTTPS list/relay"| GAS
     API -->|"Authenticated private image response"| Browser
 ```
@@ -65,7 +65,7 @@ Trust-boundary rules:
 3. The canonical MongoDB collections are the runtime authority for persisted application data and bounded image metadata. Image binaries live only on the persistent upload volume and are served through authenticated endpoints.
 4. `.temp/sigap/` is a read-only evidence source outside the runtime data path. Migration tooling reads it; the application and tests never write there.
 5. The external Google service is untrusted input. Every record and relayed image is validated before insertion/storage, redirects are narrowly constrained, and no fallback record is synthesized.
-6. The repository contains no public guest-photo sharing fallback. The real Drive folder/file permissions and the protected Apps Script deployment remain operator-owned external gates.
+6. The repository contains no public guest-photo sharing fallback and never copies guest photos into a Drive folder. The original uploads' Drive sharing state and the protected Apps Script deployment remain operator-owned external gates.
 7. The reverse proxy/container topology is designed so MongoDB is not published to the host or public network. A disposable local image build and Compose runtime health check passed at the historical 27 November checkpoint; the 16 December expansion tree was not rerun with Docker or Trivy, and production image publication/deployment evidence remains open.
 
 ## 3. Implemented container and module architecture
@@ -148,7 +148,7 @@ flowchart TD
 | Transformer domain | Canonical `name`/`nameKey`, full-replacement writes, nullable provenance, GeoJSON, period-aware list/detail/map/anomaly queries | Production startup verifies canonical identity and the unique index before accepting traffic |
 | Measurement domain | One current WBP/LWBP document per transformer/period; manual `PUT` replacement | `POST` is deliberately `405`; omitted date/time/branches are not fabricated |
 | Customer domain | 12-digit string identity, raw/scaled power, search, pagination, full-replacement writes | CSV/XLSX ground-truth reconciliation completed in an isolated migration dry run |
-| Guest integration | Backend-only list fetch, strict per-record validation, versioned fingerprint idempotency, separate token-protected photo relay, per-image failure isolation/retry, no fallback rows | The real protected Apps Script deployment, Script Properties, Drive permissions, and successful synthetic photo smoke test remain unresolved |
+| Guest integration | Backend-only list fetch, strict per-record validation, versioned fingerprint idempotency, separate token-protected lazy photo relay, per-image failure isolation/retry, no fallback rows | A protected Apps Script deployment is published and one real synthetic list/photo smoke test has passed; production approval, Script Property provisioning/rotation, and inspection of the original uploads' Drive sharing state remain unresolved |
 | Customer/guest separation | Separate operator pages and server-side pagination/search; customer CRUD/import/export; guest synchronization/export remain read-only for guest records | Covered by backend/frontend integration and authenticated desktop/mobile layout evidence |
 | Image storage | Shared persistent storage for avatar, transformer, and guest photos; MIME/signature/size validation; random filenames; replace/delete lifecycle; MongoDB metadata only | Repository tests cover the lifecycle and normalized local-write failures; real upload-volume backup/restore/retention remains open |
 | Import/export | Persisted preview/job/issues, owner/token/hash binding, lease, conflict detection, bounded commit, complete bounded exports | 100,000-row and 64 MiB export ceilings, capped concurrent exports; CSV uses semicolons, UTF-8 BOM, and spreadsheet-safe output |
@@ -232,7 +232,7 @@ The repository is not release-ready while any of the following remains unresolve
 
 1. The production transformer `nameKey` migration has not been approved and rehearsed against the target volume.
 2. The seven unresolved HTML names/14 period objects still require approved aliases or an explicit exclusion decision.
-3. The canonical Apps Script has separate list/relay token branches in the repository, but the protected deployment, Script Properties, live token enforcement, real private-Drive behavior, and a real synthetic list/photo smoke test require operator action.
+3. The canonical Apps Script has separate list/relay token branches in the repository, and a protected deployment has been published and smoke-tested once, but production approval, Script Property provisioning/rotation, live token enforcement on the production host, and inspection of the original uploads' Drive sharing state require operator action.
 4. The `uploads_data` volume containing private avatar, transformer-photo, and guest-photo bytes needs a separately approved encrypted backup, isolated restore rehearsal, off-host copy, and live-file/backup retention decision. MongoDB-only backup tooling does not close this gate.
 5. Production domain, DNS, firewall/TLS, MongoDB topology, backup/restore target, PII policy, and supported version matrix remain operational decisions.
 6. A disposable local Docker image build and runtime health check passed at the historical 27 November checkpoint, but the 16 December expansion tree was not rerun with Docker or Trivy. Approved production image digests/scans and a production-like deployment/rehearsal record are still required.

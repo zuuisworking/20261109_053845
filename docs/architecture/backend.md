@@ -277,7 +277,7 @@ The outbound guest adapter uses one configured Apps Script deployment URL but ke
 | Branch | Request contract | Credential | Bounds and result |
 |---|---|---|---|
 | List (default) | Top-level JSON array of validated guest records | `GOOGLE_FORM_LIST_TOKEN` | 10-second timeout, 5 MiB response ceiling, strict array/record validation, no static fallback rows |
-| Photo relay (`action=image`) | One validated file id and one base64 image payload | Independent `GOOGLE_FORM_IMAGE_RELAY_TOKEN` | At most 10 seconds per request but capped by the remaining aggregate image window; 4 MiB encoded-response ceiling and 2 MiB decoded-photo ceiling |
+| Photo relay (`action=image`) | One validated file id and one base64 image payload | Independent `GOOGLE_FORM_IMAGE_RELAY_TOKEN` | At most 10 seconds per request but capped by the remaining aggregate image window; 8 MiB encoded-response ceiling and 5 MiB decoded-photo ceiling |
 
 Both branches use HTTPS-only host/path validation and the same narrow redirect policy: at most two redirects, each accepted only for either the configured Apps Script `exec` path on `script.google.com` or the official `https://script.googleusercontent.com/macros/echo` shape with a non-empty `user_content_key` (and optional `lib`). The ephemeral redirect target is never stored.
 
@@ -289,7 +289,7 @@ A relayed photo is validated for MIME type, file signature, and size, then writt
 
 The repository design does not create or return a public Drive link. The browser receives only the relative protected URL `GET /api/v1/guests/:id/image`, which requires an authenticated `admin` or `superadmin` and serves the local copy with `Cache-Control: private, no-store`. The upstream Drive file id, relay token, filesystem path, and internal failure code are not browser-visible.
 
-This is a repository privacy design, not proof of the real Google account's state. The actual private-folder sharing permissions and Form-upload visibility must still be checked by an operator on the target account.
+This is a repository privacy design, not proof of the real Google account's state. The relay reads the original Form uploads in place (no folder copy is created), so their existing Drive sharing permissions and visibility must still be checked by an operator on the target account.
 
 ### 11.3 Aggregate image budget, failure isolation, and retry
 
