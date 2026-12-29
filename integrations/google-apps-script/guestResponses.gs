@@ -9,9 +9,7 @@ const CANONICAL_GUEST_PHOTO = 'Foto Dokumentasi';
 
 const LIST_TOKEN_PROPERTY = 'GOOGLE_FORM_LIST_TOKEN';
 const IMAGE_RELAY_TOKEN_PROPERTY = 'GOOGLE_FORM_IMAGE_RELAY_TOKEN';
-const IMAGE_FOLDER_ID_PROPERTY = 'GOOGLE_FORM_IMAGE_FOLDER_ID';
-const IMAGE_FOLDER_NAME = 'SIGAP - Foto Tamu - Private';
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MIN_TOKEN_LENGTH = 32;
 const ALLOWED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const DRIVE_FILE_ID_PATTERN = /^[A-Za-z0-9_-]{10,512}$/;
@@ -133,16 +131,11 @@ function toIsoTimestamp(value) {
 }
 
 /**
- * Copies an optional Form upload into a private Drive folder owned by the
- * script account. The backend receives only an internal Drive file id; the
- * browser never receives that id or a public sharing URL.
- */
-/**
- * Copies every uploaded documentation photo into the private Drive folder and
- * returns their private file ids. A Google Form file-upload question may carry
- * more than one file, so the result is an array. Per-file validation failures
- * do not discard the other photos; the aggregate `status` is 'available' when
- * at least one photo is stored, otherwise 'failed'.
+ * Reads the `Foto Dokumentasi` answer and returns the Drive file ids the backend
+ * will relay later, one entry per photo. A Google Form file-upload question may
+ * carry more than one file, so the result is an array. The aggregate `status`
+ * is 'available' when at least one id is found, 'none' when the answer is empty,
+ * and 'failed' with an `errorCode` when the shape yields no usable id.
  */
 function readGuestImages(response, itemResponses) {
   const upload = findFileUpload(itemResponses, CANONICAL_GUEST_PHOTO);
@@ -150,88 +143,83 @@ function readGuestImages(response, itemResponses) {
     return { status: 'none', errorCode: '', images: [] };
   }
 
-  const normalized = normalizeUploadAnswers(upload);
-  if (normalized.errorCode) {
-    return { status: 'failed', errorCode: normalized.errorCode, images: [] };
-  }
-  const uploads = normalized.uploads || [];
-  if (uploads.length === 0) {
-    return { status: 'none', errorCode: '', images: [] };
-  }
-
-  let locked = false;
-  const lock = LockService.getScriptLock();
-  try {
-    locked = lock.tryLock(30000);
-  } catch (error) {
-    locked = false;
-  }
-  if (!locked) {
-    return { status: 'failed', errorCode: 'IMAGE_SOURCE_BUSY', images: [] };
+  // Lazy photo handling: extract the Drive file IDs straight from the Form
+  // answer with NO DriveApp work. The previous approach copied every photo
+  // into a private Drive folder inside this list request, which pushed the
+  // list past the backend's 10-second budget once several responses carried
+  // photos. The image-relay branch now reads each original file on demand,
+  // inside the backend's separate photo budget.
+  const extracted = extractUploadFileIds(upload);
+  if (extracted.fileIds.length === 0) {
+    return {
+      status: extracted.errorCode ? 'failed' : 'none',
+      errorCode: extracted.errorCode || '',
+      images: [],
+    };
   }
 
   const images = [];
+  for (let index = 0; index < extracted.fileIds.length; index += 1) {
+    images.push({ fileId: extracted.fileIds[index] });
+  }
+  return {
+    status: 'available',
+    errorCode: extracted.errorCode || '',
+    images: images,
+  };
+}
+
+/**
+ * Extracts Drive file ids from a `Foto Dokumentasi` answer without touching
+ * DriveApp. Accepts a single id string, a Drive-file-like object exposing
+ * getId(), a getFiles() iterator, or an array combining any of those. Returns
+ * the ids found plus an errorCode when the shape yields no usable id (for
+ * example a raw Blob, which carries no Drive id for the lazy relay to fetch).
+ */
+function extractUploadFileIds(answer) {
+  if (answer === null || answer === undefined || answer === '') {
+    return { fileIds: [], errorCode: '' };
+  }
+  const fileIds = [];
   let errorCode = '';
-  try {
-    const folder = getOrCreatePrivateImageFolder();
-    for (let index = 0; index < uploads.length; index += 1) {
-      const item = uploads[index];
+  const values = Array.isArray(answer) ? answer : [answer];
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (value === null || value === undefined || value === '') continue;
+    if (typeof value === 'string') {
+      if (DRIVE_FILE_ID_PATTERN.test(value)) fileIds.push(value);
+      else errorCode = errorCode || 'INVALID_IMAGE_SOURCE';
+      continue;
+    }
+    if (typeof value.getId === 'function') {
       try {
-        const bytes = item.blob.getBytes();
-        const mimeType = detectImageMimeType(bytes);
-        if (ALLOWED_IMAGE_MIME_TYPES.indexOf(mimeType) < 0) {
-          errorCode = errorCode || 'UNSUPPORTED_IMAGE_TYPE';
-          continue;
-        }
-        if (bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES) {
-          errorCode = errorCode || 'IMAGE_SIZE_INVALID';
-          continue;
-        }
-
-        const uploadId = imageContentDigest(bytes);
-        const originalName =
-          safeFileNamePart(item.name || '', 120) || 'foto-dokumentasi';
-        const extension = imageExtension(mimeType);
-        const storedName =
-          [
-            'sigap-guest',
-            safeFileNamePart(response.getId(), 80),
-            uploadId,
-          ]
-            .filter(Boolean)
-            .join('-') + extension;
-
-        const existingFiles = folder.getFilesByName(storedName);
-        const storedFile = findPrivateFileFromIterator(existingFiles);
-        const savedFile = storedFile || folder.createFile(
-          Utilities.newBlob(bytes, mimeType, storedName)
-        );
-        if (!driveItemIsPrivateToEffectiveUser(savedFile)) {
-          throw new Error('The stored image file is not private to the script account.');
-        }
-
-        images.push({
-          fileId: savedFile.getId(),
-          name: originalName,
-          mimeType: mimeType,
-          size: savedFile.getSize(),
-        });
+        const id = String(value.getId() || '');
+        if (DRIVE_FILE_ID_PATTERN.test(id)) fileIds.push(id);
+        else errorCode = errorCode || 'INVALID_IMAGE_SOURCE';
       } catch (error) {
         errorCode = errorCode || 'IMAGE_SOURCE_UNAVAILABLE';
       }
+      continue;
     }
-  } finally {
-    lock.releaseLock();
+    if (typeof value.getFiles === 'function') {
+      try {
+        const files = value.getFiles();
+        while (files.hasNext()) {
+          const file = files.next();
+          const id =
+            file && typeof file.getId === 'function'
+              ? String(file.getId() || '')
+              : '';
+          if (DRIVE_FILE_ID_PATTERN.test(id)) fileIds.push(id);
+        }
+      } catch (error) {
+        errorCode = errorCode || 'IMAGE_SOURCE_UNAVAILABLE';
+      }
+      continue;
+    }
+    errorCode = errorCode || 'UNSUPPORTED_IMAGE_SOURCE';
   }
-
-  if (images.length > 0) {
-    return { status: 'available', errorCode: errorCode, images: images };
-  }
-  return {
-    status: 'failed',
-    errorCode: errorCode || 'IMAGE_SOURCE_UNAVAILABLE',
-    images: [],
-  };
+  return { fileIds: fileIds, errorCode: errorCode };
 }
 
 function findFileUpload(itemResponses, title) {
@@ -247,144 +235,6 @@ function findFileUpload(itemResponses, title) {
   }
 
   return null;
-}
-
-/**
- * Normalizes a single file-upload answer shape into `{ blob, name }`.
- *
- * Google Forms deployments have returned Blob values, Drive file objects, and
- * Drive file-id strings. Returns `{ status }` so the caller can tell an empty
- * answer (`none`) from an unusable one (`failed`).
- */
-function normalizeSingleUpload(answer) {
-  if (answer === null || answer === undefined || answer === '') {
-    return { status: 'none' };
-  }
-
-  if (typeof answer.getBytes === 'function') {
-    return {
-      status: 'available',
-      blob: answer,
-      name:
-        typeof answer.getName === 'function'
-          ? answer.getName()
-          : 'foto-dokumentasi',
-    };
-  }
-
-  if (typeof answer.getBlob === 'function') {
-    try {
-      const blob = answer.getBlob();
-      if (blob && typeof blob.getBytes === 'function') {
-        return {
-          status: 'available',
-          blob: blob,
-          name:
-            typeof blob.getName === 'function'
-              ? blob.getName()
-              : 'foto-dokumentasi',
-        };
-      }
-    } catch (error) {
-      return { status: 'failed', errorCode: 'IMAGE_SOURCE_UNAVAILABLE' };
-    }
-  }
-
-  if (typeof answer.getId === 'function') {
-    try {
-      const file = DriveApp.getFileById(answer.getId());
-      return {
-        status: 'available',
-        blob: file.getBlob(),
-        name: file.getName(),
-      };
-    } catch (error) {
-      return { status: 'failed', errorCode: 'IMAGE_SOURCE_UNAVAILABLE' };
-    }
-  }
-
-  if (typeof answer === 'string') {
-    if (!DRIVE_FILE_ID_PATTERN.test(answer)) {
-      return { status: 'failed', errorCode: 'INVALID_IMAGE_SOURCE' };
-    }
-    try {
-      const file = DriveApp.getFileById(answer);
-      return {
-        status: 'available',
-        blob: file.getBlob(),
-        name: file.getName(),
-      };
-    } catch (error) {
-      return { status: 'failed', errorCode: 'IMAGE_SOURCE_UNAVAILABLE' };
-    }
-  }
-
-  return { status: 'failed', errorCode: 'IMAGE_SOURCE_UNAVAILABLE' };
-}
-
-/**
- * Normalizes the file-upload answer into a list of `{ blob, name }` uploads.
- *
- * A Google Form file-upload question with "allow multiple files" can return a
- * single Blob, an array of Blobs, or a `getFiles()` iterator. Every non-empty
- * upload is kept; an unusable answer yields an `errorCode` and no uploads.
- */
-function normalizeUploadAnswers(answer) {
-  if (answer === null || answer === undefined || answer === '') {
-    return { uploads: [], errorCode: '' };
-  }
-
-  if (Array.isArray(answer)) {
-    const uploads = [];
-    for (let index = 0; index < answer.length; index += 1) {
-      const value = answer[index];
-      if (value === null || value === undefined || value === '') continue;
-      const single = normalizeSingleUpload(value);
-      if (single.status === 'available') {
-        uploads.push({ blob: single.blob, name: single.name });
-      } else if (single.status === 'failed') {
-        return { uploads: [], errorCode: single.errorCode };
-      }
-    }
-    return { uploads: uploads, errorCode: '' };
-  }
-
-  if (typeof answer.getFiles === 'function') {
-    try {
-      const files = answer.getFiles();
-      const uploads = [];
-      while (files.hasNext()) {
-        const file = files.next();
-        uploads.push({ blob: file.getBlob(), name: file.getName() });
-      }
-      return { uploads: uploads, errorCode: '' };
-    } catch (error) {
-      return { uploads: [], errorCode: 'IMAGE_SOURCE_UNAVAILABLE' };
-    }
-  }
-
-  const single = normalizeSingleUpload(answer);
-  if (single.status === 'available') {
-    return { uploads: [{ blob: single.blob, name: single.name }], errorCode: '' };
-  }
-  if (single.status === 'failed') {
-    return { uploads: [], errorCode: single.errorCode };
-  }
-  return { uploads: [], errorCode: '' };
-}
-
-/**
- * Produces a stable content identifier without relying on a Blob file id.
- * The same response and bytes therefore resolve to the same Drive file name
- * on every list call.
- */
-function imageContentDigest(bytes) {
-  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes);
-  let hexadecimal = '';
-  for (let index = 0; index < digest.length; index += 1) {
-    hexadecimal += ('0' + (digest[index] & 0xff).toString(16)).slice(-2);
-  }
-  return hexadecimal.slice(0, 32) || 'upload';
 }
 
 /**
@@ -414,16 +264,13 @@ function handleImageRelayRequest(parameters) {
   }
 
   try {
-    const folder = getOrCreatePrivateImageFolder();
+    // Lazy relay: read the original Form upload directly. The list branch no
+    // longer copies photos into a private folder, so there is no parent-folder
+    // check here; access stays gated by the relay token, the file-id pattern,
+    // and DriveApp (which only reaches files this account can read).
     const file = DriveApp.getFileById(fileId);
-    if (
-      (typeof file.isTrashed === 'function' && file.isTrashed()) ||
-      !fileHasParent(file, folder.getId())
-    ) {
+    if (typeof file.isTrashed === 'function' && file.isTrashed()) {
       return jsonOutput({ error: 'FILE_NOT_FOUND' });
-    }
-    if (!driveItemIsPrivateToEffectiveUser(file)) {
-      return jsonOutput({ error: 'IMAGE_UNAVAILABLE' });
     }
 
     const blob = file.getBlob();
@@ -446,288 +293,42 @@ function handleImageRelayRequest(parameters) {
   }
 }
 
-/**
- * Creates a dedicated folder on first use. Apps Script files are private by
- * default, and this function intentionally never creates a sharing permission.
- */
-function getOrCreatePrivateImageFolder() {
-  const properties = PropertiesService.getScriptProperties();
-  const effectiveEmail = getEffectiveUserEmail();
-  if (!effectiveEmail) {
-    throw new Error('The effective script account could not be verified.');
-  }
-
-  const folderId = properties.getProperty(IMAGE_FOLDER_ID_PROPERTY);
-  if (folderId) {
-    try {
-      const folder = DriveApp.getFolderById(folderId);
-      if (
-        folderIsOwnedByEffectiveUser(folder, effectiveEmail) &&
-        driveItemIsPrivateToEffectiveUser(folder, effectiveEmail)
-      ) {
-        return folder;
-      }
-    } catch (error) {
-      // A stale Script Property is not trusted. The function continues by
-      // resolving or creating a folder that the effective account owns.
-    }
-    properties.deleteProperty(IMAGE_FOLDER_ID_PROPERTY);
-  }
-
-  const existingFolders = DriveApp.getFoldersByName(IMAGE_FOLDER_NAME);
-  const existingFolder = findOwnedFolderFromIterator(
-    existingFolders,
-    effectiveEmail
-  );
-  if (existingFolder) {
-    properties.setProperty(IMAGE_FOLDER_ID_PROPERTY, existingFolder.getId());
-    return existingFolder;
-  }
-
-  const createdFolder = DriveApp.createFolder(IMAGE_FOLDER_NAME);
-  if (
-    !folderIsOwnedByEffectiveUser(createdFolder, effectiveEmail) ||
-    !driveItemIsPrivateToEffectiveUser(createdFolder, effectiveEmail)
-  ) {
-    throw new Error('The private image folder is not private to the script account.');
-  }
-  properties.setProperty(IMAGE_FOLDER_ID_PROPERTY, createdFolder.getId());
-  return createdFolder;
-}
-
-/**
- * Finds a private file among every same-name match. A shared earlier match
- * must not prevent a later private match from being reused.
- */
-function findPrivateFileFromIterator(iterator) {
-  if (!iterator) return null;
-  if (typeof iterator.hasNext === 'function') {
-    while (iterator.hasNext()) {
-      const file = iterator.next();
-      if (driveItemIsPrivateToEffectiveUser(file)) return file;
-    }
-    return null;
-  }
-  if (Array.isArray(iterator)) {
-    for (const file of iterator) {
-      if (driveItemIsPrivateToEffectiveUser(file)) return file;
-    }
-  }
-  return null;
-}
-
-/**
- * Finds an owned, genuinely private folder among every same-name match. Shared
- * folders are skipped even when the effective account owns them.
- */
-function findOwnedFolderFromIterator(iterator, effectiveEmail) {
-  if (!iterator) return null;
-  if (typeof iterator.hasNext === 'function') {
-    while (iterator.hasNext()) {
-      const folder = iterator.next();
-      if (
-        folderIsOwnedByEffectiveUser(folder, effectiveEmail) &&
-        driveItemIsPrivateToEffectiveUser(folder, effectiveEmail)
-      ) {
-        return folder;
-      }
-    }
-    return null;
-  }
-  if (Array.isArray(iterator)) {
-    for (const folder of iterator) {
-      if (
-        folderIsOwnedByEffectiveUser(folder, effectiveEmail) &&
-        driveItemIsPrivateToEffectiveUser(folder, effectiveEmail)
-      ) {
-        return folder;
-      }
-    }
-  }
-  return null;
-}
-
-/**
- * Verifies that a Drive folder belongs to the account that executes the web
- * app. A shared folder with the same name is never reused for private guest
- * photos, even when its id was previously stored in Script Properties.
- */
-function folderIsOwnedByEffectiveUser(folder, effectiveEmail) {
-  return driveItemIsOwnedByEffectiveUser(folder, effectiveEmail);
-}
-
-/**
- * Verifies that a Drive item belongs to the account that executes the web
- * app. The owner is checked separately from viewers and editors because an
- * item with a different owner is not private merely because no explicit
- * viewer is listed.
- */
-function driveItemIsOwnedByEffectiveUser(item, effectiveEmail) {
-  if (!item || typeof item.getOwner !== 'function') return false;
-
-  try {
-    const owner = item.getOwner();
-    const ownerEmail = owner && typeof owner.getEmail === 'function'
-      ? normalizeEmail(owner.getEmail())
-      : '';
-    const effective = normalizeEmail(
-      effectiveEmail || getEffectiveUserEmail()
-    );
-
-    return Boolean(ownerEmail && effective && ownerEmail === effective);
-  } catch (error) {
-    return false;
-  }
-}
-
-/**
- * Verifies that a Drive item has no viewer or editor other than the effective
- * script account. Missing accessors, malformed principals, and failed checks
- * are treated as not private so the caller fails closed.
- */
-function driveItemIsPrivateToEffectiveUser(item, effectiveEmail) {
-  if (
-    !item ||
-    typeof item.getViewers !== 'function' ||
-    typeof item.getEditors !== 'function'
-  ) {
-    return false;
-  }
-
-  const effective = normalizeEmail(effectiveEmail || getEffectiveUserEmail());
-  if (!effective) return false;
-
-  try {
-    return (
-      driveItemIsOwnedByEffectiveUser(item, effective) &&
-      permissionListContainsOnlyEffectiveUser(item.getViewers(), effective) &&
-      permissionListContainsOnlyEffectiveUser(item.getEditors(), effective)
-    );
-  } catch (error) {
-    return false;
-  }
-}
-
-function permissionListContainsOnlyEffectiveUser(accessors, effectiveEmail) {
-  const principals = [];
-  try {
-    if (Array.isArray(accessors)) {
-      principals.push(...accessors);
-    } else if (
-      accessors &&
-      typeof accessors.hasNext === 'function' &&
-      typeof accessors.next === 'function'
-    ) {
-      while (accessors.hasNext()) {
-        principals.push(accessors.next());
-      }
-    } else {
-      return false;
-    }
-  } catch (error) {
-    return false;
-  }
-
-  for (const principal of principals) {
-    if (!principal || typeof principal.getEmail !== 'function') {
-      return false;
-    }
-
-    let principalEmail;
-    try {
-      principalEmail = normalizeEmail(principal.getEmail());
-    } catch (error) {
-      return false;
-    }
-    if (!principalEmail || principalEmail !== effectiveEmail) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function getEffectiveUserEmail() {
-  try {
-    const effectiveUser = Session.getEffectiveUser();
-    return effectiveUser && typeof effectiveUser.getEmail === 'function'
-      ? normalizeEmail(effectiveUser.getEmail())
-      : '';
-  } catch (error) {
-    return '';
-  }
-}
-
-function normalizeEmail(value) {
-  return String(value || '').trim().toLowerCase();
-}
-
-function fileHasParent(file, folderId) {
-  const parents = file.getParents();
-  if (!parents) return false;
-  if (typeof parents.hasNext === 'function') {
-    while (parents.hasNext()) {
-      if (parents.next().getId() === folderId) return true;
-    }
-    return false;
-  }
-  if (Array.isArray(parents)) {
-    return parents.some(function (parent) {
-      return parent.getId() === folderId;
-    });
-  }
-  return false;
-}
-
 function detectImageMimeType(bytes) {
   if (!bytes || bytes.length < 12) return '';
-  if (
-    bytes[0] === 0xff &&
-    bytes[1] === 0xd8 &&
-    bytes[2] === 0xff
-  ) {
+  // Mask each byte to its low 8 bits before comparing. The live Apps Script
+  // runtime can return getBytes() values that are not strict numbers, so a
+  // direct `bytes[i] === 0xff` silently missed valid JPEGs. The mask coerces
+  // reliably and keeps detection consistent regardless of the runtime.
+  const at = (index) => bytes[index] & 0xff;
+  if (at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) {
     return 'image/jpeg';
   }
   if (
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
+    at(0) === 0x89 &&
+    at(1) === 0x50 &&
+    at(2) === 0x4e &&
+    at(3) === 0x47 &&
+    at(4) === 0x0d &&
+    at(5) === 0x0a &&
+    at(6) === 0x1a &&
+    at(7) === 0x0a
   ) {
     return 'image/png';
   }
   if (
     bytes.length >= 12 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
+    at(0) === 0x52 &&
+    at(1) === 0x49 &&
+    at(2) === 0x46 &&
+    at(3) === 0x46 &&
+    at(8) === 0x57 &&
+    at(9) === 0x45 &&
+    at(10) === 0x42 &&
+    at(11) === 0x50
   ) {
     return 'image/webp';
   }
   return '';
-}
-
-function imageExtension(mimeType) {
-  if (mimeType === 'image/jpeg') return '.jpg';
-  if (mimeType === 'image/png') return '.png';
-  if (mimeType === 'image/webp') return '.webp';
-  return '';
-}
-
-function safeFileNamePart(value, maxLength) {
-  return String(value || '')
-    .replace(/[^A-Za-z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, maxLength);
 }
 
 /**

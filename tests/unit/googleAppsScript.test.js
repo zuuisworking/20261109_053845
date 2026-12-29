@@ -410,45 +410,27 @@ describe('canonical Google Apps Script guest source', () => {
     });
   });
 
-  it('copies a Form Blob into a private Drive file without relying on a Blob id', () => {
-    const upload = createBlob(PNG_BYTES, 'dokumentasi.png');
+  function createSourceFile(id, bytes, name, trashed) {
+    return {
+      id: id,
+      isTrashed() {
+        return Boolean(trashed);
+      },
+      getName() {
+        return name;
+      },
+      getBlob() {
+        return createBlob(bytes, name);
+      },
+      getSize() {
+        return bytes && bytes.length ? bytes.length : 0;
+      },
+    };
+  }
+
+  it('extracts Drive file ids from string answers without any Drive work', () => {
     const harness = createHarness({
-      responses: [createResponse({ imageAnswer: upload })],
-      scriptProperties: { GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN },
-    });
-
-    const firstRows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-
-    expect(firstRows[0]).toMatchObject({ imageStatus: 'available' });
-    expect(firstRows[0].images).toHaveLength(1);
-    expect(firstRows[0].images[0]).toMatchObject({
-      name: 'dokumentasi.png',
-      mimeType: 'image/png',
-      size: PNG_BYTES.length,
-    });
-    expect(firstRows[0].images[0].fileId).toMatch(/^file-\d{12}$/);
-    expect(harness.files).toHaveLength(1);
-    expect(harness.files[0].name).toMatch(
-      /^sigap-guest-response-1-[a-f0-9]{32}\.png$/
-    );
-
-    const secondRows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-    expect(secondRows[0].images[0].fileId).toBe(firstRows[0].images[0].fileId);
-    expect(harness.files).toHaveLength(1);
-  });
-
-  it('copies every uploaded photo when a response carries multiple files', () => {
-    const secondBytes = Buffer.concat([PNG_BYTES, Buffer.from([0x00, 0x01])]);
-    const uploads = [
-      createBlob(PNG_BYTES, 'satu.png'),
-      createBlob(secondBytes, 'dua.png'),
-    ];
-    const harness = createHarness({
-      responses: [createResponse({ imageAnswer: uploads })],
+      responses: [createResponse({ imageAnswer: ['source-file-123456789'] })],
       scriptProperties: { GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN },
     });
 
@@ -457,28 +439,17 @@ describe('canonical Google Apps Script guest source', () => {
     );
 
     expect(rows[0]).toMatchObject({ imageStatus: 'available' });
-    expect(rows[0].images).toHaveLength(2);
-    expect(rows[0].images.map((image) => image.mimeType)).toEqual([
-      'image/png',
-      'image/png',
-    ]);
-    expect(rows[0].images[0].fileId).toMatch(/^file-\d{12}$/);
-    expect(rows[0].images[1].fileId).toMatch(/^file-\d{12}$/);
-    expect(rows[0].images[0].fileId).not.toBe(rows[0].images[1].fileId);
-    expect(harness.files).toHaveLength(2);
+    expect(rows[0].images).toEqual([{ fileId: 'source-file-123456789' }]);
+    // The lazy list must not create folders or copy any Drive file.
+    expect(harness.files).toHaveLength(0);
+    expect(harness.getCreateFolderCalls()).toBe(0);
   });
 
-  it('supports a plausible Form upload shape containing Drive file objects', () => {
+  it('extracts a file id from a Drive-file-like object answer', () => {
     const sourceFile = {
       id: 'source-file-123456789',
       getId() {
         return this.id;
-      },
-      getName() {
-        return 'dokumentasi-form.png';
-      },
-      getBlob() {
-        return createBlob(PNG_BYTES, 'dokumentasi-form.png');
       },
     };
     const harness = createHarness({
@@ -491,49 +462,32 @@ describe('canonical Google Apps Script guest source', () => {
     );
 
     expect(rows[0]).toMatchObject({ imageStatus: 'available' });
-    expect(rows[0].images).toHaveLength(1);
-    expect(rows[0].images[0]).toMatchObject({
-      name: 'dokumentasi-form.png',
-      mimeType: 'image/png',
-    });
-    expect(harness.files).toHaveLength(1);
+    expect(rows[0].images).toEqual([{ fileId: 'source-file-123456789' }]);
   });
 
-  it('accepts a Form file-upload answer that is a Drive file id', () => {
-    const sourceFile = {
-      id: 'source-file-123456789',
-      getId() {
-        return this.id;
-      },
-      getName() {
-        return 'dokumentasi.png';
-      },
-      getBlob() {
-        return createBlob(PNG_BYTES, 'dokumentasi.png');
-      },
-    };
-    const response = createResponse({ imageAnswer: [sourceFile.id] });
-    const harnessWithResponse = createHarness({
-      responses: [response],
+  it('extracts every file id when a response carries multiple photos', () => {
+    const harness = createHarness({
+      responses: [
+        createResponse({
+          imageAnswer: ['source-file-aaaaaaaaaa', 'source-file-bbbbbbbbbb'],
+        }),
+      ],
       scriptProperties: { GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN },
     });
-    harnessWithResponse.files.push(sourceFile);
 
     const rows = parseOutput(
-      harnessWithResponse.context.doGet({ parameter: listParameters() })
+      harness.context.doGet({ parameter: listParameters() })
     );
 
     expect(rows[0]).toMatchObject({ imageStatus: 'available' });
-    expect(rows[0].images).toHaveLength(1);
-    expect(rows[0].images[0]).toMatchObject({
-      name: 'dokumentasi.png',
-      mimeType: 'image/png',
-    });
-    expect(harnessWithResponse.files).toHaveLength(2);
+    expect(rows[0].images).toEqual([
+      { fileId: 'source-file-aaaaaaaaaa' },
+      { fileId: 'source-file-bbbbbbbbbb' },
+    ]);
   });
 
-  it('rejects an unsupported upload without creating a Drive file', () => {
-    const upload = createBlob(Buffer.from('GIF89a-not-supported'), 'photo.gif');
+  it('marks a raw Blob answer failed because it carries no Drive id', () => {
+    const upload = createBlob(PNG_BYTES, 'dokumentasi.png');
     const harness = createHarness({
       responses: [createResponse({ imageAnswer: upload })],
       scriptProperties: { GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN },
@@ -545,191 +499,139 @@ describe('canonical Google Apps Script guest source', () => {
 
     expect(rows[0]).toMatchObject({
       imageStatus: 'failed',
-      imageErrorCode: 'UNSUPPORTED_IMAGE_TYPE',
+      imageErrorCode: 'UNSUPPORTED_IMAGE_SOURCE',
       images: [],
     });
     expect(harness.files).toHaveLength(0);
   });
 
-  it('never reuses a same-name Drive folder that the script account does not own', () => {
-    const upload = createBlob(PNG_BYTES, 'dokumentasi.png');
+  it('relays the original file bytes by id', () => {
+    const sourceFile = createSourceFile(
+      'source-file-123456789',
+      PNG_BYTES,
+      'dokumentasi.png',
+      false
+    );
     const harness = createHarness({
-      responses: [createResponse({ imageAnswer: upload })],
-      scriptProperties: { GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN },
-      effectiveEmail: 'owner@example.test',
-      folderOwnerEmail: 'different-owner@example.test',
-    });
-
-    const rows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-
-    expect(rows[0]).toMatchObject({ imageStatus: 'available' });
-    expect(harness.getCreateFolderCalls()).toBe(1);
-    expect(harness.files).toHaveLength(1);
-    expect(harness.files[0].parentId).toBe('folder-private-2');
-    expect(harness.properties.get('GOOGLE_FORM_IMAGE_FOLDER_ID')).toBe(
-      'folder-private-2'
-    );
-  });
-
-  it('replaces a stored same-name folder that is shared', () => {
-    const upload = createBlob(PNG_BYTES, 'dokumentasi.png');
-    const harness = createHarness({
-      responses: [createResponse({ imageAnswer: upload })],
-      scriptProperties: {
-        GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN,
-        GOOGLE_FORM_IMAGE_FOLDER_ID: 'folder-private-1',
-      },
-      folderViewerEmails: ['viewer@example.test'],
-    });
-
-    const rows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-
-    expect(rows[0]).toMatchObject({ imageStatus: 'available' });
-    expect(harness.getCreateFolderCalls()).toBe(1);
-    expect(harness.files).toHaveLength(1);
-    expect(harness.files[0].parentId).toBe('folder-private-2');
-    expect(harness.properties.get('GOOGLE_FORM_IMAGE_FOLDER_ID')).toBe(
-      'folder-private-2'
-    );
-  });
-
-  it('keeps a private owned folder and private same-name file reusable', () => {
-    const upload = createBlob(PNG_BYTES, 'dokumentasi.png');
-    const harness = createHarness({
-      responses: [createResponse({ imageAnswer: upload })],
-      scriptProperties: {
-        GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN,
-        GOOGLE_FORM_IMAGE_FOLDER_ID: 'folder-private-1',
-      },
-    });
-
-    const firstRows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-    const secondRows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-
-    expect(firstRows[0].images[0].fileId).toBe(secondRows[0].images[0].fileId);
-    expect(harness.getCreateFolderCalls()).toBe(0);
-    expect(harness.files).toHaveLength(1);
-    expect(harness.properties.get('GOOGLE_FORM_IMAGE_FOLDER_ID')).toBe(
-      'folder-private-1'
-    );
-  });
-
-  it('does not reuse a shared same-name file and still finds a private match', () => {
-    const upload = createBlob(PNG_BYTES, 'dokumentasi.png');
-    const harness = createHarness({
-      responses: [createResponse({ imageAnswer: upload })],
-      scriptProperties: { GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN },
-    });
-
-    const firstRows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-    harness.files[0].viewerEmails = ['viewer@example.test'];
-
-    const secondRows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-    const thirdRows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-
-    expect(secondRows[0].images[0].fileId).not.toBe(firstRows[0].images[0].fileId);
-    expect(thirdRows[0].images[0].fileId).toBe(secondRows[0].images[0].fileId);
-    expect(harness.files).toHaveLength(2);
-  });
-
-  it('does not reuse or relay a same-name file owned by another account', () => {
-    const upload = createBlob(PNG_BYTES, 'dokumentasi.png');
-    const harness = createHarness({
-      responses: [createResponse({ imageAnswer: upload })],
+      responses: [createResponse({ imageAnswer: [sourceFile.id] })],
       scriptProperties: {
         GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN,
         GOOGLE_FORM_IMAGE_RELAY_TOKEN: RELAY_TOKEN,
       },
     });
-    const firstRows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-    harness.files[0].ownerEmail = 'different-owner@example.test';
+    harness.files.push(sourceFile);
 
-    const secondRows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-    expect(secondRows[0].images[0].fileId).not.toBe(firstRows[0].images[0].fileId);
-
-    const relay = parseOutput(
-      harness.context.doGet({
-        parameter: {
-          action: 'image',
-          fileId: firstRows[0].images[0].fileId,
-          token: RELAY_TOKEN,
-        },
-      })
-    );
-    expect(relay).toEqual({ error: 'IMAGE_UNAVAILABLE' });
-    expect(relay).not.toHaveProperty('base64');
-  });
-
-  it('does not relay a shared file or return its bytes', () => {
-    const upload = createBlob(PNG_BYTES, 'dokumentasi.png');
-    const harness = createHarness({
-      responses: [createResponse({ imageAnswer: upload })],
-      scriptProperties: {
-        GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN,
-        GOOGLE_FORM_IMAGE_RELAY_TOKEN: RELAY_TOKEN,
-      },
-    });
-    const rows = parseOutput(
-      harness.context.doGet({ parameter: listParameters() })
-    );
-    harness.files[0].viewerEmails = ['viewer@example.test'];
-
-    const result = parseOutput(
-      harness.context.doGet({
-        parameter: {
-          action: 'image',
-          fileId: rows[0].images[0].fileId,
-          token: RELAY_TOKEN,
-        },
-      })
-    );
-
-    expect(result).toEqual({ error: 'IMAGE_UNAVAILABLE' });
-    expect(result).not.toHaveProperty('base64');
-  });
-
-  it('protects the image relay branch with the Script Property token', () => {
-    const upload = createBlob(PNG_BYTES, 'dokumentasi.png');
-    const harness = createHarness({
-      responses: [createResponse({ imageAnswer: upload })],
-      scriptProperties: {
-        GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN,
-        GOOGLE_FORM_IMAGE_RELAY_TOKEN: RELAY_TOKEN,
-      },
-    });
     const rows = parseOutput(
       harness.context.doGet({ parameter: listParameters() })
     );
     const fileId = rows[0].images[0].fileId;
 
+    const relay = parseOutput(
+      harness.context.doGet({
+        parameter: { action: 'image', fileId: fileId, token: RELAY_TOKEN },
+      })
+    );
+
+    expect(relay).toMatchObject({
+      mimeType: 'image/png',
+      size: PNG_BYTES.length,
+    });
+    expect(Buffer.from(relay.base64, 'base64')).toEqual(PNG_BYTES);
+  });
+
+  it('rejects an unsupported image type at the relay', () => {
+    const gifBytes = Buffer.from('GIF89a-not-supported');
+    const sourceFile = createSourceFile(
+      'source-file-123456789',
+      gifBytes,
+      'photo.gif',
+      false
+    );
+    const harness = createHarness({
+      responses: [createResponse({ imageAnswer: [sourceFile.id] })],
+      scriptProperties: {
+        GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN,
+        GOOGLE_FORM_IMAGE_RELAY_TOKEN: RELAY_TOKEN,
+      },
+    });
+    harness.files.push(sourceFile);
+
+    const relay = parseOutput(
+      harness.context.doGet({
+        parameter: {
+          action: 'image',
+          fileId: sourceFile.id,
+          token: RELAY_TOKEN,
+        },
+      })
+    );
+
+    expect(relay).toEqual({ error: 'UNSUPPORTED_IMAGE_TYPE' });
+  });
+
+  it('rejects a trashed source file at the relay', () => {
+    const sourceFile = createSourceFile(
+      'source-file-123456789',
+      PNG_BYTES,
+      'dokumentasi.png',
+      true
+    );
+    const harness = createHarness({
+      responses: [createResponse({ imageAnswer: [sourceFile.id] })],
+      scriptProperties: {
+        GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN,
+        GOOGLE_FORM_IMAGE_RELAY_TOKEN: RELAY_TOKEN,
+      },
+    });
+    harness.files.push(sourceFile);
+
+    const relay = parseOutput(
+      harness.context.doGet({
+        parameter: {
+          action: 'image',
+          fileId: sourceFile.id,
+          token: RELAY_TOKEN,
+        },
+      })
+    );
+
+    expect(relay).toEqual({ error: 'FILE_NOT_FOUND' });
+  });
+
+  it('protects the image relay branch with the Script Property token', () => {
+    const sourceFile = createSourceFile(
+      'source-file-123456789',
+      PNG_BYTES,
+      'dokumentasi.png',
+      false
+    );
+    const harness = createHarness({
+      responses: [createResponse({ imageAnswer: [sourceFile.id] })],
+      scriptProperties: {
+        GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN,
+        GOOGLE_FORM_IMAGE_RELAY_TOKEN: RELAY_TOKEN,
+      },
+    });
+    harness.files.push(sourceFile);
+
     const unauthorized = parseOutput(
       harness.context.doGet({
-        parameter: { action: 'image', fileId, token: 'wrong-token' },
+        parameter: {
+          action: 'image',
+          fileId: sourceFile.id,
+          token: 'wrong-token',
+        },
       })
     );
     expect(unauthorized).toEqual({ error: 'UNAUTHORIZED' });
 
     const authorized = parseOutput(
       harness.context.doGet({
-        parameter: { action: 'image', fileId, token: RELAY_TOKEN },
+        parameter: {
+          action: 'image',
+          fileId: sourceFile.id,
+          token: RELAY_TOKEN,
+        },
       })
     );
     expect(authorized).toMatchObject({
@@ -738,4 +640,53 @@ describe('canonical Google Apps Script guest source', () => {
     });
     expect(Buffer.from(authorized.base64, 'base64')).toEqual(PNG_BYTES);
   });
+
+  it('detects a JPEG when getBytes yields non-strict-number byte values', () => {
+    // Regression: the live Apps Script runtime can return Blob.getBytes()
+    // values that are not strict numbers, so a direct `=== 0xff` comparison
+    // silently missed valid JPEG signatures. Detection masks each byte.
+    const jpegBytes = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+    ]);
+    const sourceFile = {
+      id: 'source-file-123456789',
+      isTrashed() {
+        return false;
+      },
+      getName() {
+        return 'photo.jpg';
+      },
+      getBlob() {
+        return {
+          getBytes() {
+            return [...jpegBytes].map((value) => String(value));
+          },
+        };
+      },
+    };
+    const harness = createHarness({
+      responses: [createResponse({ imageAnswer: [sourceFile.id] })],
+      scriptProperties: {
+        GOOGLE_FORM_LIST_TOKEN: LIST_TOKEN,
+        GOOGLE_FORM_IMAGE_RELAY_TOKEN: RELAY_TOKEN,
+      },
+    });
+    harness.files.push(sourceFile);
+
+    const relay = parseOutput(
+      harness.context.doGet({
+        parameter: {
+          action: 'image',
+          fileId: sourceFile.id,
+          token: RELAY_TOKEN,
+        },
+      })
+    );
+
+    expect(relay).toMatchObject({
+      mimeType: 'image/jpeg',
+      size: jpegBytes.length,
+    });
+  });
+
 });

@@ -4,7 +4,7 @@ const {
 } = require('../../shared/storage/imageStorage');
 const { GUEST_OFFICER_NAME_MAX_LENGTH } = require('../../shared/constants/domainLimits');
 
-const MAX_GUEST_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_GUEST_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const guestVisitSchema = new mongoose.Schema(
   {
