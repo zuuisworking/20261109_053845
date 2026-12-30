@@ -83,7 +83,7 @@ Gunakan database lokal yang disposable atau terisolasi:
 1. Jalankan MongoDB lokal/container.
 2. Pastikan `MONGODB_URI` menunjuk database development yang disetujui.
 3. Jangan menggunakan credential/URI production.
-4. Hapus/m deport database development melalui prosedur eksplisit, bukan command yang dapat menyasar URI production.
+4. Hapus/migrasi database development melalui prosedur eksplisit, bukan command yang dapat menyasar URI production.
 
 MongoDB production topology dan backup/restore belum diputuskan dalam [UD-04](../implementation-plan.md#8-explicit-unresolved-decisions).
 
