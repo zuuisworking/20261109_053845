@@ -1,5 +1,4 @@
 const crypto = require('crypto');
-const fs = require('fs/promises');
 const path = require('path');
 const GuestVisit = require('./guestModel');
 const config = require('../../config');
@@ -777,18 +776,8 @@ class GuestService {
       throw new AppError('Foto tamu tidak ditemukan.', 404, null, 'RESOURCE_NOT_FOUND');
     }
 
-    const absolutePath = guestImageStorage.resolve(image.path);
+    const absolutePath = await guestImageStorage.prepareForServing(image.path);
     if (!absolutePath) {
-      throw new AppError('Foto tamu tidak ditemukan.', 404, null, 'RESOURCE_NOT_FOUND');
-    }
-
-    try {
-      const stats = await fs.stat(absolutePath);
-      if (!stats.isFile()) {
-        throw new AppError('Foto tamu tidak ditemukan.', 404, null, 'RESOURCE_NOT_FOUND');
-      }
-    } catch (error) {
-      if (error instanceof AppError) throw error;
       throw new AppError('Foto tamu tidak ditemukan.', 404, null, 'RESOURCE_NOT_FOUND');
     }
 
@@ -798,7 +787,7 @@ class GuestService {
 
     return {
       absolutePath,
-      filename: path.basename(absolutePath),
+      filename: path.posix.basename(image.path),
       mimeType,
       size: image.size,
     };
@@ -816,15 +805,7 @@ class GuestService {
   }
 
   async storedGuestImageExists(relativePath) {
-    const absolutePath = guestImageStorage.resolve(relativePath);
-    if (!absolutePath) return false;
-
-    try {
-      const stats = await fs.stat(absolutePath);
-      return stats.isFile();
-    } catch (_error) {
-      return false;
-    }
+    return guestImageStorage.exists(relativePath);
   }
 
   normalizeImageErrorCode(value, fallback = 'IMAGE_RELAY_ERROR') {

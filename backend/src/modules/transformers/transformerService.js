@@ -1,4 +1,3 @@
-const fs = require('fs/promises');
 const path = require('path');
 const mongoose = require('mongoose');
 const config = require('../../config');
@@ -932,16 +931,10 @@ class TransformerService {
     const metadata = trafo.imageMetadata;
     if (!metadata?.path) throw transformerImageNotFoundError();
 
-    const absolutePath = transformerImageStorage.resolve(metadata.path);
+    const absolutePath = await transformerImageStorage.prepareForServing(
+      metadata.path,
+    );
     if (!absolutePath) throw transformerImageNotFoundError();
-
-    try {
-      const stats = await fs.stat(absolutePath);
-      if (!stats.isFile()) throw transformerImageNotFoundError();
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw transformerImageNotFoundError();
-    }
 
     const mimeType = ALLOWED_IMAGE_MIME_TYPES.includes(metadata.mimeType)
       ? metadata.mimeType
@@ -949,7 +942,7 @@ class TransformerService {
 
     return {
       absolutePath,
-      filename: path.basename(absolutePath),
+      filename: path.posix.basename(metadata.path),
       mimeType,
       size: metadata.size,
     };

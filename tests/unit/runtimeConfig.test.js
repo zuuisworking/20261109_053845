@@ -6,14 +6,27 @@ const { spawnSync } = require('child_process');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const STRONG_LIST_TOKEN =
   'google-form-list-token-0123456789-abcdefghijklmnop';
+const DRIVE_FOLDER_ID = '1AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+const VALID_SERVICE_ACCOUNT_JSON = {
+  type: 'service_account',
+  project_id: 'sigap-test-project',
+  client_email: 'sigap-drive@sigap-test-project.iam.gserviceaccount.com',
+  private_key:
+    '-----BEGIN PRIVATE KEY-----\nMIIBVAIBADANBgkqhkiG9w0BAQEFAASCAT4wggE6\n-----END PRIVATE KEY-----\n',
+};
 
-function loadRuntimeConfig(overrides = {}) {
+function encodeServiceAccountKey(value) {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
+}
+
+function loadRuntimeConfig(overrides = {}, expression = null) {
   const environment = {
     ...process.env,
     NODE_ENV: 'test',
     SESSION_SECRET: 'test-session-secret-that-is-long-enough-for-tests',
   };
 
+  delete environment.GOOGLE_FORM_APPS_SCRIPT_URL;
   delete environment.GOOGLE_FORM_LIST_TOKEN;
   delete environment.GOOGLE_FORM_LIST_TOKEN_FILE;
   delete environment.GOOGLE_FORM_IMAGE_RELAY_TOKEN;
@@ -21,6 +34,10 @@ function loadRuntimeConfig(overrides = {}) {
   delete environment.CLIENT_URL;
   delete environment.CLIENT_URLS;
   delete environment.MONGODB_URI;
+  delete environment.IMAGE_STORAGE;
+  delete environment.GOOGLE_DRIVE_FOLDER_ID;
+  delete environment.GOOGLE_SERVICE_ACCOUNT_KEY_B64;
+  delete environment.GOOGLE_SERVICE_ACCOUNT_KEY_B64_FILE;
   Object.assign(environment, overrides);
 
   // Run outside the repository so the child process cannot re-inject the
@@ -31,15 +48,14 @@ function loadRuntimeConfig(overrides = {}) {
   );
   try {
     const configPath = path.join(REPO_ROOT, 'backend', 'src', 'config');
-    return spawnSync(
-      process.execPath,
-      ['-e', `require(${JSON.stringify(configPath)})`],
-      {
-        cwd: workingDirectory,
-        encoding: 'utf8',
-        env: environment,
-      },
-    );
+    const script = expression
+      ? `const config = require(${JSON.stringify(configPath)}); console.log(JSON.stringify(${expression}));`
+      : `require(${JSON.stringify(configPath)})`;
+    return spawnSync(process.execPath, ['-e', script], {
+      cwd: workingDirectory,
+      encoding: 'utf8',
+      env: environment,
+    });
   } finally {
     fs.rmSync(workingDirectory, { recursive: true, force: true });
   }
@@ -148,16 +164,145 @@ describe('Google Form runtime token configuration', () => {
     );
   });
 
-  it('requires the list token during production startup', () => {
+  it('allows production startup without a list token when Google Form sync is disabled', () => {
     const result = loadRuntimeConfig({
       NODE_ENV: 'production',
       CLIENT_URL: 'https://app.example.test',
       MONGODB_URI: 'mongodb://127.0.0.1:27017/sigap-test',
     });
 
+    expect(result.status).toBe(0);
+  });
+
+  it('requires the list token during production startup when Google Form sync is configured', () => {
+    const result = loadRuntimeConfig({
+      NODE_ENV: 'production',
+      CLIENT_URL: 'https://app.example.test',
+      MONGODB_URI: 'mongodb://127.0.0.1:27017/sigap-test',
+      GOOGLE_FORM_APPS_SCRIPT_URL:
+        'https://script.google.com/macros/s/test-deployment/exec',
+    });
+
     expect(result.status).not.toBe(0);
     expect(result.stderr).toMatch(
-      /GOOGLE_FORM_LIST_TOKEN must be explicitly configured in production/,
+      /GOOGLE_FORM_LIST_TOKEN must be explicitly configured in production when GOOGLE_FORM_APPS_SCRIPT_URL is set/,
     );
+  });
+});
+
+describe('image storage runtime configuration', () => {
+  it('defaults image storage to the local disk adapter', () => {
+    const result = loadRuntimeConfig({}, 'config.imageStorage');
+
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout.trim())).toBe('local');
+  });
+
+  it('rejects an unsupported image storage adapter', () => {
+    const result = loadRuntimeConfig({ IMAGE_STORAGE: 's3' });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/IMAGE_STORAGE must be either local or drive/);
+  });
+
+  it('requires a Drive folder id when the drive adapter is selected', () => {
+    const result = loadRuntimeConfig({
+      IMAGE_STORAGE: 'drive',
+      GOOGLE_SERVICE_ACCOUNT_KEY_B64: encodeServiceAccountKey(
+        VALID_SERVICE_ACCOUNT_JSON,
+      ),
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /GOOGLE_DRIVE_FOLDER_ID must be configured when IMAGE_STORAGE=drive/,
+    );
+  });
+
+  it('rejects a Drive folder URL instead of a folder id', () => {
+    const result = loadRuntimeConfig({
+      IMAGE_STORAGE: 'drive',
+      GOOGLE_DRIVE_FOLDER_ID:
+        'https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUv',
+      GOOGLE_SERVICE_ACCOUNT_KEY_B64: encodeServiceAccountKey(
+        VALID_SERVICE_ACCOUNT_JSON,
+      ),
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /GOOGLE_DRIVE_FOLDER_ID must be a valid Google Drive folder ID/,
+    );
+  });
+
+  it('requires a service account key when the drive adapter is selected', () => {
+    const result = loadRuntimeConfig({
+      IMAGE_STORAGE: 'drive',
+      GOOGLE_DRIVE_FOLDER_ID: DRIVE_FOLDER_ID,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /GOOGLE_SERVICE_ACCOUNT_KEY_B64 must be configured when IMAGE_STORAGE=drive/,
+    );
+  });
+
+  it('rejects a malformed service account key without echoing its value', () => {
+    const malformedValue = 'not-a-valid-base64-key!!!';
+    const result = loadRuntimeConfig({
+      IMAGE_STORAGE: 'drive',
+      GOOGLE_DRIVE_FOLDER_ID: DRIVE_FOLDER_ID,
+      GOOGLE_SERVICE_ACCOUNT_KEY_B64: malformedValue,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /GOOGLE_SERVICE_ACCOUNT_KEY_B64 must be a base64-encoded service account JSON key/,
+    );
+    expect(result.stderr).not.toContain(malformedValue);
+  });
+
+  it('rejects a service account JSON key missing required fields', () => {
+    const incompleteKey = encodeServiceAccountKey({
+      type: 'service_account',
+      client_email: 'sigap-drive@example.iam.gserviceaccount.com',
+    });
+    const result = loadRuntimeConfig({
+      IMAGE_STORAGE: 'drive',
+      GOOGLE_DRIVE_FOLDER_ID: DRIVE_FOLDER_ID,
+      GOOGLE_SERVICE_ACCOUNT_KEY_B64: incompleteKey,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /must contain a valid service account JSON key with client_email and private_key/,
+    );
+    expect(result.stderr).not.toContain(incompleteKey);
+  });
+
+  it('loads the Drive folder id and service account credentials', () => {
+    const result = loadRuntimeConfig(
+      {
+        IMAGE_STORAGE: 'drive',
+        GOOGLE_DRIVE_FOLDER_ID: DRIVE_FOLDER_ID,
+        GOOGLE_SERVICE_ACCOUNT_KEY_B64: encodeServiceAccountKey(
+          VALID_SERVICE_ACCOUNT_JSON,
+        ),
+      },
+      `({
+        imageStorage: config.imageStorage,
+        folderId: config.googleDrive.folderId,
+        clientEmail: config.googleDrive.serviceAccountKey.client_email,
+        hasPrivateKey: Boolean(config.googleDrive.serviceAccountKey.private_key),
+      })`,
+    );
+
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout.trim())).toEqual({
+      imageStorage: 'drive',
+      folderId: DRIVE_FOLDER_ID,
+      clientEmail: VALID_SERVICE_ACCOUNT_JSON.client_email,
+      hasPrivateKey: true,
+    });
   });
 });

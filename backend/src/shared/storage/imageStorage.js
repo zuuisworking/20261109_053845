@@ -90,6 +90,63 @@ function isSafeRelativePath(relativePath) {
   );
 }
 
+function validateImageFile(
+  file,
+  { maxBytes = MAX_IMAGE_BYTES, allowedMimeTypes = ALLOWED_IMAGE_MIME_TYPES } = {},
+) {
+  if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
+    throw new AppError(
+      'File gambar tidak valid.',
+      400,
+      null,
+      'MALFORMED_MULTIPART',
+    );
+  }
+
+  const allowedTypes =
+    allowedMimeTypes instanceof Set ? allowedMimeTypes : new Set(allowedMimeTypes);
+  const size = file.buffer.length;
+  if (size > maxBytes) {
+    throw new AppError(
+      `Ukuran gambar maksimal ${maxBytes} byte.`,
+      413,
+      null,
+      'PAYLOAD_TOO_LARGE',
+    );
+  }
+
+  const declaredMimeType = normalizeMimeType(file.mimetype);
+  if (!allowedTypes.has(declaredMimeType)) {
+    throw new AppError(
+      'Format gambar harus JPEG, PNG, atau WebP.',
+      415,
+      null,
+      'UNSUPPORTED_MEDIA_TYPE',
+    );
+  }
+
+  const detectedImage = detectImageType(file.buffer);
+  if (
+    !detectedImage ||
+    !allowedTypes.has(detectedImage.mimeType) ||
+    detectedImage.mimeType !== declaredMimeType
+  ) {
+    throw new AppError(
+      'Isi file gambar tidak sesuai dengan format yang diizinkan.',
+      415,
+      null,
+      'UNSUPPORTED_MEDIA_TYPE',
+    );
+  }
+
+  return {
+    extension: detectedImage.extension,
+    mimeType: detectedImage.mimeType,
+    originalName: sanitizeOriginalName(file.originalname),
+    size,
+  };
+}
+
 function createImageStorageError(cause) {
   const error = new AppError(
     'Gagal menyimpan file gambar.',
@@ -146,55 +203,10 @@ class ImageStorage {
   }
 
   validate(file) {
-    if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
-      throw new AppError(
-        'File gambar tidak valid.',
-        400,
-        null,
-        'MALFORMED_MULTIPART',
-      );
-    }
-
-    const size = file.buffer.length;
-    if (size > this.maxBytes) {
-      throw new AppError(
-        `Ukuran gambar maksimal ${this.maxBytes} byte.`,
-        413,
-        null,
-        'PAYLOAD_TOO_LARGE',
-      );
-    }
-
-    const declaredMimeType = normalizeMimeType(file.mimetype);
-    if (!this.allowedMimeTypes.has(declaredMimeType)) {
-      throw new AppError(
-        'Format gambar harus JPEG, PNG, atau WebP.',
-        415,
-        null,
-        'UNSUPPORTED_MEDIA_TYPE',
-      );
-    }
-
-    const detectedImage = detectImageType(file.buffer);
-    if (
-      !detectedImage ||
-      !this.allowedMimeTypes.has(detectedImage.mimeType) ||
-      detectedImage.mimeType !== declaredMimeType
-    ) {
-      throw new AppError(
-        'Isi file gambar tidak sesuai dengan format yang diizinkan.',
-        415,
-        null,
-        'UNSUPPORTED_MEDIA_TYPE',
-      );
-    }
-
-    return {
-      extension: detectedImage.extension,
-      mimeType: detectedImage.mimeType,
-      originalName: sanitizeOriginalName(file.originalname),
-      size,
-    };
+    return validateImageFile(file, {
+      maxBytes: this.maxBytes,
+      allowedMimeTypes: this.allowedMimeTypes,
+    });
   }
 
   async store(file) {
@@ -257,6 +269,22 @@ class ImageStorage {
     return absolutePath;
   }
 
+  async prepareForServing(relativePath) {
+    const absolutePath = this.resolve(relativePath);
+    if (!absolutePath) return null;
+
+    try {
+      const stats = await fs.stat(absolutePath);
+      return stats.isFile() ? absolutePath : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async exists(relativePath) {
+    return (await this.prepareForServing(relativePath)) !== null;
+  }
+
   async remove(relativePath) {
     const absolutePath = this.resolve(relativePath);
     if (!absolutePath) return false;
@@ -272,6 +300,15 @@ class ImageStorage {
 }
 
 function createImageStorage(options) {
+  const config = require('../../config');
+  if (config.imageStorage === 'drive') {
+    const { DriveImageStorage } = require('./driveImageStorage');
+    return new DriveImageStorage({
+      ...options,
+      rootFolderId: config.googleDrive.folderId,
+      serviceAccountKey: config.googleDrive.serviceAccountKey,
+    });
+  }
   return new ImageStorage(options);
 }
 
@@ -365,9 +402,11 @@ module.exports = {
   ImageStorage,
   MAX_IMAGE_BYTES,
   createImageStorage,
+  createImageStorageError,
   createImageUploadMiddleware,
   detectImageType,
   isSafeRelativePath,
   normalizeMimeType,
   sanitizeOriginalName,
+  validateImageFile,
 };

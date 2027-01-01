@@ -1,4 +1,3 @@
-const fs = require('fs/promises');
 const mongoose = require('mongoose');
 const config = require('../../config');
 const User = require('./userModel');
@@ -56,23 +55,12 @@ async function storeAvatarForUser(userId, file) {
     );
   }
 
-  const absolutePath = avatarImageStorage.resolve(metadata.path);
-  if (!absolutePath) {
-    await removeStoredAvatar(metadata.path);
-    throw new AppError(
-      'Gagal menyimpan avatar.',
-      500,
-      null,
-      'IMAGE_STORAGE_ERROR',
-    );
-  }
-
   try {
     user.avatar = `/api/v1/auth/avatar/${user._id.toString()}`;
     user.avatarMetadata = metadata;
     await user.save();
   } catch (error) {
-    await fs.unlink(absolutePath).catch(() => {});
+    await avatarImageStorage.remove(metadata.path).catch(() => undefined);
     throw error;
   }
 
@@ -83,7 +71,7 @@ async function storeAvatarForUser(userId, file) {
   return {
     user: toPublicUser(user),
     file: {
-      absolutePath,
+      path: metadata.path,
       filename: metadata.filename,
       mimeType: metadata.mimeType,
       size: metadata.size,
@@ -101,26 +89,10 @@ async function getAvatarForUser(userId) {
     throw new AppError('Avatar tidak ditemukan.', 404, null, 'RESOURCE_NOT_FOUND');
   }
 
-  const absolutePath = avatarImageStorage.resolve(user.avatarMetadata.path);
+  const absolutePath = await avatarImageStorage.prepareForServing(
+    user.avatarMetadata.path,
+  );
   if (!absolutePath) {
-    throw new AppError('Avatar tidak ditemukan.', 404, null, 'RESOURCE_NOT_FOUND');
-  }
-
-  try {
-    const stats = await fs.stat(absolutePath);
-    if (!stats.isFile()) {
-      throw new AppError(
-        'Avatar tidak ditemukan.',
-        404,
-        null,
-        'RESOURCE_NOT_FOUND',
-      );
-    }
-  } catch (error) {
-    if (error instanceof AppError) {
-      throw error;
-    }
-
     throw new AppError('Avatar tidak ditemukan.', 404, null, 'RESOURCE_NOT_FOUND');
   }
 

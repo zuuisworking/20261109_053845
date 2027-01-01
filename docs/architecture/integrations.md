@@ -104,7 +104,7 @@ item.
 | Setting/behavior | Current implementation |
 |---|---|
 | Google Apps Script URL | Backend runtime environment variable `GOOGLE_FORM_APPS_SCRIPT_URL`; never bundled or returned; only the stable `https://script.google.com/macros/s/<deployment-id>/exec` shape is accepted |
-| Guest-list token | Backend runtime environment variable `GOOGLE_FORM_LIST_TOKEN` or file-backed `GOOGLE_FORM_LIST_TOKEN_FILE` (exactly one); the same value is stored as the Apps Script Script Property `GOOGLE_FORM_LIST_TOKEN`; at least 32 characters, independent from the relay token, never bundled, returned, or logged; production startup requires it |
+| Guest-list token | Backend runtime environment variable `GOOGLE_FORM_LIST_TOKEN` or file-backed `GOOGLE_FORM_LIST_TOKEN_FILE` (exactly one); the same value is stored as the Apps Script Script Property `GOOGLE_FORM_LIST_TOKEN`; at least 32 characters, independent from the relay token, never bundled, returned, or logged; production startup requires it when `GOOGLE_FORM_APPS_SCRIPT_URL` is configured |
 | Guest-photo relay token | Backend runtime environment variable `GOOGLE_FORM_IMAGE_RELAY_TOKEN` or file-backed `GOOGLE_FORM_IMAGE_RELAY_TOKEN_FILE` (exactly one); the same value is stored as the Apps Script Script Property `GOOGLE_FORM_IMAGE_RELAY_TOKEN`; at least 32 characters when configured, independent from the list token, never bundled, returned, or logged; conditional/optional when the photo relay is not enabled |
 | URL validation | HTTPS only; no embedded credentials; standard HTTPS port; approved host/path shape; no query, fragment, or traversal segment on the configured URL; no localhost/demo fallback |
 | Initial host allowlist | Exactly `script.google.com` with path `/macros/(s/)?<deployment-id>/exec` |

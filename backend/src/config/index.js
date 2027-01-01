@@ -177,11 +177,91 @@ if (
   );
 }
 
-if (isProduction && !googleFormListToken) {
+const googleFormUrl = String(process.env.GOOGLE_FORM_APPS_SCRIPT_URL || '').trim();
+
+if (isProduction && googleFormUrl && !googleFormListToken) {
   throw new Error(
-    'GOOGLE_FORM_LIST_TOKEN must be explicitly configured in production.'
+    'GOOGLE_FORM_LIST_TOKEN must be explicitly configured in production when GOOGLE_FORM_APPS_SCRIPT_URL is set.'
   );
 }
+
+function parseImageStorageDriver() {
+  const driver = String(process.env.IMAGE_STORAGE || 'local')
+    .trim()
+    .toLowerCase();
+  if (!['local', 'drive'].includes(driver)) {
+    throw new Error('IMAGE_STORAGE must be either local or drive.');
+  }
+  return driver;
+}
+
+function parseGoogleDriveFolderId() {
+  const folderId = String(process.env.GOOGLE_DRIVE_FOLDER_ID || '').trim();
+  if (!folderId) {
+    throw new Error(
+      'GOOGLE_DRIVE_FOLDER_ID must be configured when IMAGE_STORAGE=drive.'
+    );
+  }
+  if (!/^[A-Za-z0-9_-]{10,200}$/.test(folderId)) {
+    throw new Error('GOOGLE_DRIVE_FOLDER_ID must be a valid Google Drive folder ID.');
+  }
+  return folderId;
+}
+
+function parseGoogleServiceAccountKey() {
+  const rawValue = readSecretValue('GOOGLE_SERVICE_ACCOUNT_KEY_B64');
+  const compact = rawValue.replace(/\s+/g, '');
+  if (!compact) {
+    throw new Error(
+      'GOOGLE_SERVICE_ACCOUNT_KEY_B64 must be configured when IMAGE_STORAGE=drive.'
+    );
+  }
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) {
+    throw new Error(
+      'GOOGLE_SERVICE_ACCOUNT_KEY_B64 must be a base64-encoded service account JSON key.'
+    );
+  }
+
+  let parsed;
+  try {
+    const decoded = Buffer.from(
+      compact.replace(/-/g, '+').replace(/_/g, '/'),
+      'base64'
+    ).toString('utf8');
+    parsed = JSON.parse(decoded);
+  } catch (_error) {
+    throw new Error(
+      'GOOGLE_SERVICE_ACCOUNT_KEY_B64 must contain a valid service account JSON key.'
+    );
+  }
+
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    parsed.type !== 'service_account' ||
+    typeof parsed.client_email !== 'string' ||
+    !parsed.client_email.includes('@') ||
+    typeof parsed.private_key !== 'string' ||
+    !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(parsed.private_key) ||
+    !parsed.private_key.includes('-----END')
+  ) {
+    throw new Error(
+      'GOOGLE_SERVICE_ACCOUNT_KEY_B64 must contain a valid service account JSON key with client_email and private_key.'
+    );
+  }
+
+  return parsed;
+}
+
+const imageStorage = parseImageStorageDriver();
+const googleDrive =
+  imageStorage === 'drive'
+    ? {
+        folderId: parseGoogleDriveFolderId(),
+        serviceAccountKey: parseGoogleServiceAccountKey(),
+      }
+    : null;
 
 if (isProduction && !process.env.CLIENT_URL) {
   throw new Error('CLIENT_URL must be explicitly configured in production.');
@@ -315,7 +395,9 @@ module.exports = {
   avatarUploadDir: path.join(uploadDir, 'avatars'),
   guestUploadDir: path.join(uploadDir, 'guests'),
   trustProxyHops: parseTrustProxy(process.env.TRUST_PROXY),
-  googleFormUrl: process.env.GOOGLE_FORM_APPS_SCRIPT_URL || '',
+  imageStorage,
+  googleDrive,
+  googleFormUrl,
   googleFormListToken,
   googleFormImageRelayToken,
 };
