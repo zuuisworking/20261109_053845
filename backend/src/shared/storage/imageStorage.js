@@ -307,6 +307,7 @@ function createImageStorage(options) {
       ...options,
       rootFolderId: config.googleDrive.folderId,
       serviceAccountKey: config.googleDrive.serviceAccountKey,
+      oauth: config.googleDrive.oauth,
     });
   }
   return new ImageStorage(options);

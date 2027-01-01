@@ -47,6 +47,7 @@ class DriveImageStorage {
     allowedMimeTypes = ALLOWED_IMAGE_MIME_TYPES,
     driveClient = null,
     serviceAccountKey = null,
+    oauth = null,
     cacheDirectory = path.join(os.tmpdir(), 'sigap-image-cache'),
   }) {
     if (typeof rootFolderId !== 'string' || !rootFolderId.trim()) {
@@ -58,11 +59,21 @@ class DriveImageStorage {
     ) {
       throw new Error('Image storage requires a safe directory name.');
     }
-    if (
-      !driveClient &&
-      (!serviceAccountKey || typeof serviceAccountKey !== 'object')
-    ) {
-      throw new Error('Drive image storage requires service account credentials.');
+
+    const hasServiceAccount =
+      Boolean(serviceAccountKey) && typeof serviceAccountKey === 'object';
+    const hasOAuth =
+      Boolean(oauth) &&
+      typeof oauth === 'object' &&
+      Boolean(oauth.clientId) &&
+      Boolean(oauth.clientSecret) &&
+      Boolean(oauth.refreshToken);
+
+    if (!driveClient && !hasServiceAccount && !hasOAuth) {
+      throw new Error('Drive image storage requires Google credentials.');
+    }
+    if (!driveClient && hasServiceAccount && hasOAuth) {
+      throw new Error('Drive image storage accepts only one Google credential mode.');
     }
 
     this.rootFolderId = rootFolderId.trim();
@@ -73,7 +84,8 @@ class DriveImageStorage {
         ? allowedMimeTypes
         : new Set(allowedMimeTypes);
     this.driveClient = driveClient;
-    this.serviceAccountKey = serviceAccountKey;
+    this.serviceAccountKey = hasServiceAccount ? serviceAccountKey : null;
+    this.oauth = hasOAuth ? oauth : null;
     this.cacheRoot = path.resolve(
       cacheDirectory || path.join(os.tmpdir(), 'sigap-image-cache'),
     );
@@ -85,10 +97,19 @@ class DriveImageStorage {
     if (this.driveClient) return this.driveClient;
 
     const { google } = require('googleapis');
-    const auth = new google.auth.GoogleAuth({
-      credentials: this.serviceAccountKey,
-      scopes: [DRIVE_SCOPE],
-    });
+    let auth;
+    if (this.oauth) {
+      auth = new google.auth.OAuth2(
+        this.oauth.clientId,
+        this.oauth.clientSecret,
+      );
+      auth.setCredentials({ refresh_token: this.oauth.refreshToken });
+    } else {
+      auth = new google.auth.GoogleAuth({
+        credentials: this.serviceAccountKey,
+        scopes: [DRIVE_SCOPE],
+      });
+    }
     this.driveClient = google.drive({ version: 'v3', auth });
     return this.driveClient;
   }

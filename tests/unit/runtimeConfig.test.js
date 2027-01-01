@@ -36,8 +36,14 @@ function loadRuntimeConfig(overrides = {}, expression = null) {
   delete environment.MONGODB_URI;
   delete environment.IMAGE_STORAGE;
   delete environment.GOOGLE_DRIVE_FOLDER_ID;
+  delete environment.GOOGLE_DRIVE_AUTH;
   delete environment.GOOGLE_SERVICE_ACCOUNT_KEY_B64;
   delete environment.GOOGLE_SERVICE_ACCOUNT_KEY_B64_FILE;
+  delete environment.GOOGLE_OAUTH_CLIENT_ID;
+  delete environment.GOOGLE_OAUTH_CLIENT_SECRET;
+  delete environment.GOOGLE_OAUTH_CLIENT_SECRET_FILE;
+  delete environment.GOOGLE_OAUTH_REFRESH_TOKEN;
+  delete environment.GOOGLE_OAUTH_REFRESH_TOKEN_FILE;
   Object.assign(environment, overrides);
 
   // Run outside the repository so the child process cannot re-inject the
@@ -292,8 +298,10 @@ describe('image storage runtime configuration', () => {
       `({
         imageStorage: config.imageStorage,
         folderId: config.googleDrive.folderId,
+        authMode: config.googleDrive.authMode,
         clientEmail: config.googleDrive.serviceAccountKey.client_email,
         hasPrivateKey: Boolean(config.googleDrive.serviceAccountKey.private_key),
+        hasOAuth: Boolean(config.googleDrive.oauth),
       })`,
     );
 
@@ -301,8 +309,89 @@ describe('image storage runtime configuration', () => {
     expect(JSON.parse(result.stdout.trim())).toEqual({
       imageStorage: 'drive',
       folderId: DRIVE_FOLDER_ID,
+      authMode: 'service_account',
       clientEmail: VALID_SERVICE_ACCOUNT_JSON.client_email,
       hasPrivateKey: true,
+      hasOAuth: false,
+    });
+  });
+
+  it('rejects an unsupported Drive auth mode', () => {
+    const result = loadRuntimeConfig({
+      IMAGE_STORAGE: 'drive',
+      GOOGLE_DRIVE_FOLDER_ID: DRIVE_FOLDER_ID,
+      GOOGLE_DRIVE_AUTH: 'api_key',
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /GOOGLE_DRIVE_AUTH must be either service_account or oauth/,
+    );
+  });
+
+  it('requires OAuth credentials when GOOGLE_DRIVE_AUTH=oauth', () => {
+    const result = loadRuntimeConfig({
+      IMAGE_STORAGE: 'drive',
+      GOOGLE_DRIVE_FOLDER_ID: DRIVE_FOLDER_ID,
+      GOOGLE_DRIVE_AUTH: 'oauth',
+      GOOGLE_OAUTH_CLIENT_ID: 'sigap-client.apps.googleusercontent.com',
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, and GOOGLE_OAUTH_REFRESH_TOKEN must be configured when GOOGLE_DRIVE_AUTH=oauth/,
+    );
+  });
+
+  it('rejects malformed OAuth credentials without echoing secret values', () => {
+    const clientSecret = 'short';
+    const refreshToken = 'tiny';
+    const result = loadRuntimeConfig({
+      IMAGE_STORAGE: 'drive',
+      GOOGLE_DRIVE_FOLDER_ID: DRIVE_FOLDER_ID,
+      GOOGLE_DRIVE_AUTH: 'oauth',
+      GOOGLE_OAUTH_CLIENT_ID: 'sigap-client.apps.googleusercontent.com',
+      GOOGLE_OAUTH_CLIENT_SECRET: clientSecret,
+      GOOGLE_OAUTH_REFRESH_TOKEN: refreshToken,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/GOOGLE_OAUTH_CLIENT_SECRET is invalid/);
+    expect(result.stderr).not.toContain(clientSecret);
+    expect(result.stderr).not.toContain(refreshToken);
+  });
+
+  it('loads OAuth Drive credentials without requiring a service account key', () => {
+    const result = loadRuntimeConfig(
+      {
+        IMAGE_STORAGE: 'drive',
+        GOOGLE_DRIVE_FOLDER_ID: DRIVE_FOLDER_ID,
+        GOOGLE_DRIVE_AUTH: 'oauth',
+        GOOGLE_OAUTH_CLIENT_ID:
+          '1234567890-sigapclient.apps.googleusercontent.com',
+        GOOGLE_OAUTH_CLIENT_SECRET: 'sigap-oauth-client-secret-value',
+        GOOGLE_OAUTH_REFRESH_TOKEN: '1//sigap-refresh-token-value',
+      },
+      `({
+        imageStorage: config.imageStorage,
+        folderId: config.googleDrive.folderId,
+        authMode: config.googleDrive.authMode,
+        clientId: config.googleDrive.oauth.clientId,
+        clientSecret: config.googleDrive.oauth.clientSecret,
+        refreshToken: config.googleDrive.oauth.refreshToken,
+        hasServiceAccount: Boolean(config.googleDrive.serviceAccountKey),
+      })`,
+    );
+
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout.trim())).toEqual({
+      imageStorage: 'drive',
+      folderId: DRIVE_FOLDER_ID,
+      authMode: 'oauth',
+      clientId: '1234567890-sigapclient.apps.googleusercontent.com',
+      clientSecret: 'sigap-oauth-client-secret-value',
+      refreshToken: '1//sigap-refresh-token-value',
+      hasServiceAccount: false,
     });
   });
 });

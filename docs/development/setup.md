@@ -36,6 +36,7 @@ CLIENT_URLS=http://localhost:5173
 GOOGLE_FORM_APPS_SCRIPT_URL=https://script.google.com/macros/s/<deployment-id>/exec
 GOOGLE_FORM_LIST_TOKEN=<random-value-at-least-32-characters>
 GOOGLE_FORM_IMAGE_RELAY_TOKEN=<random-value-at-least-32-characters>
+IMAGE_STORAGE=local
 UPLOAD_DIR=./storage/uploads
 ```
 
@@ -51,7 +52,8 @@ Aturan konfigurasi:
 - Untuk setiap token, pilih tepat satu sumber inline atau `*_FILE`; runtime menolak keduanya aktif bersamaan. Di production, path file-backed wajib persis `/run/secrets/<file-name>`. Compose lokal memetakan `./secrets` ke `/run/secrets` secara read-only; Compose production memetakan `<deploy-path>/secrets` ke path yang sama.
 - URL Google yang kosong atau tidak valid membuat integration endpoint gagal closed dengan `503 DEPENDENCY_UNAVAILABLE`; tidak ada data fallback dan browser tidak menerima endpoint upstream.
 - Token relay yang kosong tidak menggagalkan sinkronisasi data tamu. Foto dilaporkan gagal melalui `imageFailedCount` dengan `imageErrorCode: "IMAGE_RELAY_NOT_CONFIGURED"`, dan sinkronisasi berikutnya mencoba ulang.
-- `UPLOAD_DIR` menunjuk persistent volume yang menyimpan avatar, foto trafo, dan foto tamu. Isi direktori ini adalah data pribadi/privat. Kegagalan write lokal dinormalisasi menjadi `IMAGE_STORAGE_ERROR`; pada sinkronisasi tamu, file tamu tetap tersimpan, status gambar menjadi `failed`, hitungan `imageFailedCount` bertambah, dan batch berikutnya tetap diproses. Backup/restore/retention volume `uploads_data` tetap menjadi blocker production tersendiri di UD-13.
+- `UPLOAD_DIR` menunjuk persistent volume yang menyimpan avatar, foto trafo, dan foto tamu ketika `IMAGE_STORAGE=local`. Isi direktori ini adalah data pribadi/privat. Kegagalan write dinormalisasi menjadi `IMAGE_STORAGE_ERROR`; pada sinkronisasi tamu, file tamu tetap tersimpan, status gambar menjadi `failed`, hitungan `imageFailedCount` bertambah, dan batch berikutnya tetap diproses. Backup/restore/retention volume `uploads_data` tetap menjadi blocker production tersendiri di UD-13.
+- `IMAGE_STORAGE=drive` memindahkan penyimpanan avatar, foto trafo, dan foto tamu ke folder Google Drive privat; metadata path tetap `<directoryName>/<filename>`. Konfigurasi wajib: `GOOGLE_DRIVE_FOLDER_ID` (ID folder, bukan URL-nya) dan salah satu mode `GOOGLE_DRIVE_AUTH`. Mode `oauth` memakai `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, dan `GOOGLE_OAUTH_REFRESH_TOKEN`; file diunggah atas nama akun Google manusia dan memakai kuota Drive akun tersebut. Mode `service_account` memakai `GOOGLE_SERVICE_ACCOUNT_KEY_B64` dan hanya dapat menulis ke Shared Drive Google Workspace karena service account tidak memiliki kuota penyimpanan dan tidak dapat memiliki file di My Drive. Kredensial Drive tidak boleh masuk repository, frontend, log, atau issue.
 - Production startup harus menolak placeholder, default password, dan konfigurasi development.
 
 ## 2.1 Sinkronisasi Google Form dan foto tamu

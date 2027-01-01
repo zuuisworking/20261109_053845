@@ -328,16 +328,50 @@ describe('Google Drive image storage adapter', () => {
     expect(cacheEntries).toEqual([]);
   });
 
+  it('requires Google credentials and accepts only one credential mode', () => {
+    const cacheRoot = createTempCacheRoot();
+    tempDirectories.push(cacheRoot);
+
+    expect(
+      () =>
+        new DriveImageStorage({
+          rootFolderId: ROOT_FOLDER_ID,
+          directoryName: 'avatars',
+          cacheDirectory: cacheRoot,
+        }),
+    ).toThrow('Drive image storage requires Google credentials.');
+
+    expect(
+      () =>
+        new DriveImageStorage({
+          rootFolderId: ROOT_FOLDER_ID,
+          directoryName: 'avatars',
+          cacheDirectory: cacheRoot,
+          serviceAccountKey: {
+            type: 'service_account',
+            client_email: 'sigap-drive@example.iam.gserviceaccount.com',
+            private_key: '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n',
+          },
+          oauth: {
+            clientId: 'sigap-client.apps.googleusercontent.com',
+            clientSecret: 'sigap-oauth-client-secret-value',
+            refreshToken: '1//sigap-refresh-token-value',
+          },
+        }),
+    ).toThrow('Drive image storage accepts only one Google credential mode.');
+  });
+
   it('is selected by the shared image storage factory when IMAGE_STORAGE=drive', () => {
     const originalImageStorage = config.imageStorage;
     const originalGoogleDrive = config.googleDrive;
     config.imageStorage = 'drive';
     config.googleDrive = {
       folderId: ROOT_FOLDER_ID,
-      serviceAccountKey: {
-        type: 'service_account',
-        client_email: 'sigap-drive@example.iam.gserviceaccount.com',
-        private_key: '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n',
+      authMode: 'oauth',
+      oauth: {
+        clientId: 'sigap-client.apps.googleusercontent.com',
+        clientSecret: 'sigap-oauth-client-secret-value',
+        refreshToken: '1//sigap-refresh-token-value',
       },
     };
 
@@ -352,6 +386,7 @@ describe('Google Drive image storage adapter', () => {
       expect(storage.rootFolderId).toBe(ROOT_FOLDER_ID);
       expect(storage.directoryName).toBe('avatars');
       expect(storage.maxBytes).toBe(1024);
+      expect(storage.oauth).toEqual(config.googleDrive.oauth);
     } finally {
       config.imageStorage = originalImageStorage;
       config.googleDrive = originalGoogleDrive;

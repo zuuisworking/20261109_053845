@@ -254,14 +254,60 @@ function parseGoogleServiceAccountKey() {
   return parsed;
 }
 
+function parseGoogleDriveAuthMode() {
+  const mode = String(process.env.GOOGLE_DRIVE_AUTH || 'service_account')
+    .trim()
+    .toLowerCase();
+  if (!['service_account', 'oauth'].includes(mode)) {
+    throw new Error('GOOGLE_DRIVE_AUTH must be either service_account or oauth.');
+  }
+  return mode;
+}
+
+function parseGoogleOAuthCredentials() {
+  const clientId = String(process.env.GOOGLE_OAUTH_CLIENT_ID || '').trim();
+  const clientSecret = readSecretValue('GOOGLE_OAUTH_CLIENT_SECRET');
+  const refreshToken = readSecretValue('GOOGLE_OAUTH_REFRESH_TOKEN');
+
+  if (!clientId || !clientSecret || !refreshToken) {
+    throw new Error(
+      'GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, and GOOGLE_OAUTH_REFRESH_TOKEN must be configured when GOOGLE_DRIVE_AUTH=oauth.'
+    );
+  }
+  if (!/^[A-Za-z0-9._-]+$/.test(clientId)) {
+    throw new Error('GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth client id.');
+  }
+  if (clientSecret.length < 8) {
+    throw new Error('GOOGLE_OAUTH_CLIENT_SECRET is invalid.');
+  }
+  if (refreshToken.length < 8) {
+    throw new Error('GOOGLE_OAUTH_REFRESH_TOKEN is invalid.');
+  }
+
+  return { clientId, clientSecret, refreshToken };
+}
+
+function parseGoogleDriveConfig() {
+  const folderId = parseGoogleDriveFolderId();
+  const authMode = parseGoogleDriveAuthMode();
+  if (authMode === 'oauth') {
+    return {
+      folderId,
+      authMode,
+      oauth: parseGoogleOAuthCredentials(),
+    };
+  }
+
+  return {
+    folderId,
+    authMode,
+    serviceAccountKey: parseGoogleServiceAccountKey(),
+  };
+}
+
 const imageStorage = parseImageStorageDriver();
 const googleDrive =
-  imageStorage === 'drive'
-    ? {
-        folderId: parseGoogleDriveFolderId(),
-        serviceAccountKey: parseGoogleServiceAccountKey(),
-      }
-    : null;
+  imageStorage === 'drive' ? parseGoogleDriveConfig() : null;
 
 if (isProduction && !process.env.CLIENT_URL) {
   throw new Error('CLIENT_URL must be explicitly configured in production.');
