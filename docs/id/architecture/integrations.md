@@ -115,7 +115,7 @@ Drive yang sudah ada pada file asli tetap menjadi item pemeriksaan milik operato
 | Ukuran foto tersimpan | 5 MiB per foto tamu, 5 MiB per foto trafo, 2 MiB per avatar |
 | URL tile OpenStreetMap | Konfigurasi runtime/build publik frontend; tidak berisi secret |
 
-Runtime menerima satu sumber inline atau satu sumber berbasis file per token dan menolak keduanya secara bersamaan. Kontrak Compose meneruskan kedua variabel `*_FILE` dan me-mount direktori secret yang dikelola operator read-only di bawah `/run/secrets`; produksi tetap memerlukan satu sumber token daftar dan membiarkan sumber token relay tetap tidak ada.
+Runtime menerima satu sumber inline atau satu sumber berbasis file per token dan menolak keduanya secara bersamaan. Kontrak Compose meneruskan kedua variabel `*_FILE` dan me-mount direktori secret yang dikelola operator read-only di bawah `/run/secrets`; di produksi, satu sumber token daftar diwajibkan saat `GOOGLE_FORM_APPS_SCRIPT_URL` dikonfigurasi dan boleh tidak ada selain itu, sedangkan sumber token relay selalu boleh tidak ada.
 
 Tidak ada fallback `localhost`/development, endpoint demo, URL skrip publik yang di-hard-code, atau seed tamu statis di jalur produksi.
 

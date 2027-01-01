@@ -1,0 +1,48 @@
+# Render Blueprint for the free-tier split deployment:
+# frontend on Cloudflare Pages, backend on Render Free, database on MongoDB
+# Atlas, and images in Google Drive. Values marked `sync: false` are entered
+# in the Render Dashboard during Blueprint creation; never commit secrets.
+services:
+  - type: web
+    name: sigap-ulp-labuhan
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    autoDeployTrigger: commit
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "5000"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: UPLOAD_DIR
+        value: /app/storage/uploads
+      - key: IMAGE_STORAGE
+        value: drive
+      - key: GOOGLE_DRIVE_FOLDER_ID
+        sync: false
+      - key: GOOGLE_DRIVE_AUTH
+        value: oauth
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REFRESH_TOKEN
+        sync: false
+      - key: GOOGLE_FORM_APPS_SCRIPT_URL
+        sync: false
+      - key: GOOGLE_FORM_LIST_TOKEN
+        sync: false
+      - key: GOOGLE_FORM_IMAGE_RELAY_TOKEN
+        sync: false

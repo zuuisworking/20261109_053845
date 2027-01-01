@@ -15,6 +15,7 @@ yang tetap menjadi tanggung jawab operator eksternal.
 | [Cadangan dan pemulihan](backup-restore.md) | Cadangan/pemulihan MongoDB plus cadangan upload-volume privat yang terpisah, rehearsal, dan gate retensi |
 | [Runbook rollback](rollback-runbook.md) | Referensi rollback, pemicu, dan prosedur |
 | [Checklist persiapan operator](operator-setup-checklist.md) | Konfigurasi GitHub dan host remote yang tidak dapat dibuat oleh repositori ini |
+| [Deployment gratis](free-tier-deployment.md) | Topologi Cloudflare Pages + Render Free + MongoDB Atlas M0 + Google Drive |
 
 ## Bukan klaim
 

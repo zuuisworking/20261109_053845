@@ -13,6 +13,7 @@ responsibilities.
 | [Backup and restore](backup-restore.md) | MongoDB backup/restore plus the separate private upload-volume backup, rehearsal, and retention gate |
 | [Rollback runbook](rollback-runbook.md) | Rollback reference, triggers, and procedure |
 | [Operator setup checklist](operator-setup-checklist.md) | The remote GitHub and host configuration that this repository cannot create |
+| [Free-tier deployment](free-tier-deployment.md) | Cloudflare Pages + Render Free + MongoDB Atlas M0 + Google Drive topology |
 
 ## Non-claims
 

@@ -114,7 +114,7 @@ item.
 | Stored photo size | 5 MiB per guest photo, 5 MiB per transformer photo, 2 MiB per avatar |
 | OpenStreetMap tile URL | Frontend public runtime/build configuration; contains no secret |
 
-The runtime accepts one inline or one file-backed source per token and rejects both forms together. The Compose contract forwards both `*_FILE` variables and mounts the operator-managed secrets directory read-only under `/run/secrets`; production still requires one list-token source and permits the relay-token source to remain absent.
+The runtime accepts one inline or one file-backed source per token and rejects both forms together. The Compose contract forwards both `*_FILE` variables and mounts the operator-managed secrets directory read-only under `/run/secrets`; in production, one list-token source is required whenever `GOOGLE_FORM_APPS_SCRIPT_URL` is configured and may be absent otherwise, while the relay-token source may always remain absent.
 
 There is no `localhost`/development fallback, demo endpoint, hard-coded public script URL, or static guest seed in the production path.
 
